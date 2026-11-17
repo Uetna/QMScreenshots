@@ -6,18 +6,9 @@ namespace ScreenshotApp.Wpf.Overlays;
 public enum QuickMarkupTool
 {
     None,
-    Pen,
-    Highlighter,
-    Shape,
-    Eraser,
-}
-
-/// <summary>
-/// Вид фигуры быстрой разметки.
-/// </summary>
-public enum ShapeKind
-{
+    Line,
     Rectangle,
     Ellipse,
     Arrow,
+    Number,
 }

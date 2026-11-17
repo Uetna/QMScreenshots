@@ -12,6 +12,7 @@ public sealed class RegionSelectionService
 {
     private readonly List<RegionSelectionOverlay> _overlays = new();
     private TaskCompletionSource<RegionSelectionResult?>? _completion;
+    private RegionSelectionOverlay? _activeOverlay;
 
     public Task<RegionSelectionResult?> SelectRegionAsync()
     {
@@ -92,7 +93,15 @@ public sealed class RegionSelectionService
             overlay.SetActive(ReferenceEquals(overlay, active));
         }
 
-        // Клавиатура должна работать с тем же монитором, на котором показана панель.
+        if (ReferenceEquals(_activeOverlay, active))
+        {
+            return;
+        }
+
+        _activeOverlay = active;
+
+        // Активируем окно только при переходе на другой монитор (hover/старт сессии),
+        // но не на каждый клик: Activate() во время нажатия ломает жест рисования.
         if (active.IsVisible)
         {
             active.Activate();
@@ -130,6 +139,7 @@ public sealed class RegionSelectionService
     {
         var overlays = _overlays.ToList();
         _overlays.Clear();
+        _activeOverlay = null;
 
         foreach (var overlay in overlays)
         {

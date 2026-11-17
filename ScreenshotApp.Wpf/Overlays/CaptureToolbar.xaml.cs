@@ -2,15 +2,40 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
+using System.Windows.Shapes;
 
 namespace ScreenshotApp.Wpf.Overlays;
 
 /// <summary>
 /// Нижняя панель оверлея в стиле Snipping Tool: захват, режимы выделения,
-/// быстрая разметка и история. Флайауты рисуются внутри окна оверлея.
+/// инструменты разметки, цвет, толщина и история. Флайауты рисуются внутри окна оверлея.
 /// </summary>
 public partial class CaptureToolbar : UserControl
 {
+    private static readonly QuickMarkupTool[] ToolOrder =
+    {
+        QuickMarkupTool.Line,
+        QuickMarkupTool.Rectangle,
+        QuickMarkupTool.Ellipse,
+        QuickMarkupTool.Arrow,
+        QuickMarkupTool.Number,
+    };
+
+    private static readonly (Color Color, string Name)[] Palette =
+    {
+        (Color.FromRgb(0xEF, 0x44, 0x44), "Красный"),
+        (Color.FromRgb(0xF9, 0x73, 0x16), "Оранжевый"),
+        (Color.FromRgb(0xEA, 0xB3, 0x08), "Жёлтый"),
+        (Color.FromRgb(0x22, 0xC5, 0x5E), "Зелёный"),
+        (Color.FromRgb(0x06, 0xB6, 0xD4), "Бирюзовый"),
+        (Color.FromRgb(0x3B, 0x82, 0xF6), "Синий"),
+        (Color.FromRgb(0xA8, 0x55, 0xF7), "Фиолетовый"),
+        (Color.FromRgb(0xFF, 0xFF, 0xFF), "Белый"),
+        (Color.FromRgb(0x11, 0x11, 0x11), "Чёрный"),
+    };
+
+    private static readonly double[] ThicknessOrder = { 2, 4, 8 };
+
     private bool _suppress;
     private bool _markupEnabled = true;
     private bool _captureEnabled = true;
@@ -18,14 +43,17 @@ public partial class CaptureToolbar : UserControl
     private bool _canRedo;
     private bool _hasAnnotations;
     private SelectionMode _mode = SelectionMode.Rectangle;
-    private QuickMarkupTool _tool = QuickMarkupTool.None;
-    private ShapeKind _shape = ShapeKind.Rectangle;
+    private QuickMarkupTool _tool = QuickMarkupTool.Rectangle;
+    private Color _color = Color.FromRgb(0xEF, 0x44, 0x44);
+    private double _thickness = 3;
 
     public CaptureToolbar()
     {
         InitializeComponent();
         UpdateModeButtons();
         UpdateToolButtons();
+        UpdateColorVisual();
+        UpdateThicknessVisual();
         UpdateHistoryButtons();
     }
 
@@ -35,7 +63,9 @@ public partial class CaptureToolbar : UserControl
 
     public event EventHandler<QuickMarkupTool>? ToolChanged;
 
-    public event EventHandler<ShapeKind>? ShapeChanged;
+    public event EventHandler<Color>? ColorChanged;
+
+    public event EventHandler<double>? ThicknessChanged;
 
     public event EventHandler? UndoRequested;
 
@@ -47,7 +77,9 @@ public partial class CaptureToolbar : UserControl
 
     public QuickMarkupTool Tool => _tool;
 
-    public ShapeKind Shape => _shape;
+    public Color Color => _color;
+
+    public double Thickness => _thickness;
 
     public bool MarkupEnabled => _markupEnabled;
 
@@ -88,9 +120,16 @@ public partial class CaptureToolbar : UserControl
         UpdateToolButtons();
     }
 
-    public void SetShape(ShapeKind shape)
+    public void SetColor(Color color)
     {
-        _shape = shape;
+        _color = color;
+        UpdateColorVisual();
+    }
+
+    public void SetThickness(double thickness)
+    {
+        _thickness = Math.Clamp(thickness, 1, 20);
+        UpdateThicknessVisual();
     }
 
     public void SetMarkupEnabled(bool enabled)
@@ -121,6 +160,12 @@ public partial class CaptureToolbar : UserControl
         CaptureMenuButton.IsEnabled = enabled;
     }
 
+    public void CloseFlyouts()
+    {
+        Flyout.Visibility = Visibility.Collapsed;
+        FlyoutItems.Children.Clear();
+    }
+
     internal void OpenCaptureMenuForTest()
     {
         UpdateLayout();
@@ -128,10 +173,25 @@ public partial class CaptureToolbar : UserControl
         Flyout.UpdateLayout();
     }
 
-    public void CloseFlyouts()
+    internal void OpenToolsMenuForTest()
     {
-        Flyout.Visibility = Visibility.Collapsed;
-        FlyoutItems.Children.Clear();
+        UpdateLayout();
+        OnToolPickerClick(this, new RoutedEventArgs());
+        Flyout.UpdateLayout();
+    }
+
+    internal void OpenColorMenuForTest()
+    {
+        UpdateLayout();
+        OnColorClick(this, new RoutedEventArgs());
+        Flyout.UpdateLayout();
+    }
+
+    internal void OpenThicknessMenuForTest()
+    {
+        UpdateLayout();
+        OnThicknessClick(this, new RoutedEventArgs());
+        Flyout.UpdateLayout();
     }
 
     private void OnCaptureClick(object sender, RoutedEventArgs e)
@@ -180,36 +240,135 @@ public partial class CaptureToolbar : UserControl
         ModeChanged?.Invoke(this, mode);
     }
 
-    private void OnToolClick(object sender, RoutedEventArgs e)
+    private void OnToolPickerClick(object sender, RoutedEventArgs e)
     {
-        if (_suppress)
+        if (!_markupEnabled)
         {
             return;
         }
-
-        var tool = ReferenceEquals(sender, ToolHighlighter) ? QuickMarkupTool.Highlighter
-            : ReferenceEquals(sender, ToolEraser) ? QuickMarkupTool.Eraser
-            : QuickMarkupTool.Pen;
-
-        ActivateTool(tool);
-    }
-
-    private void OnToolShapeClick(object sender, RoutedEventArgs e)
-    {
-        if (_suppress)
-        {
-            return;
-        }
-
-        _tool = QuickMarkupTool.Shape;
-        UpdateToolButtons();
-        ToolChanged?.Invoke(this, _tool);
 
         FlyoutItems.Children.Clear();
-        AddFlyoutItem("Прямоугольник", null, () => SelectShape(ShapeKind.Rectangle));
-        AddFlyoutItem("Эллипс", null, () => SelectShape(ShapeKind.Ellipse));
-        AddFlyoutItem("Стрелка", null, () => SelectShape(ShapeKind.Arrow));
-        ShowFlyout(ToolShape);
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var tool in ToolOrder)
+        {
+            var button = new ToggleButton
+            {
+                Style = (Style)FindResource("OverlayToggle"),
+                IsChecked = _tool == tool,
+                ToolTip = GetToolName(tool),
+                Content = CreateToolIcon(tool),
+            };
+
+            var selected = tool;
+            button.Click += (_, _) =>
+            {
+                HideFlyout();
+                ApplyTool(selected);
+            };
+
+            row.Children.Add(button);
+        }
+
+        FlyoutItems.Children.Add(row);
+        ShowFlyout(ToolPickerButton);
+    }
+
+    private void OnColorClick(object sender, RoutedEventArgs e)
+    {
+        if (!_markupEnabled)
+        {
+            return;
+        }
+
+        FlyoutItems.Children.Clear();
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var (color, name) in Palette)
+        {
+            var selected = ColorsEqual(color, _color);
+            var swatch = new Grid { Width = 18, Height = 18 };
+            swatch.Children.Add(new Ellipse
+            {
+                Width = 18,
+                Height = 18,
+                Stroke = selected ? Brushes.White : new SolidColorBrush(Color.FromArgb(0x33, 0xFF, 0xFF, 0xFF)),
+                StrokeThickness = selected ? 2 : 1,
+            });
+            swatch.Children.Add(new Ellipse
+            {
+                Width = 12,
+                Height = 12,
+                Fill = new SolidColorBrush(color),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+
+            var button = new Button
+            {
+                Style = (Style)FindResource("OverlayIconButton"),
+                Width = 30,
+                Height = 30,
+                Content = swatch,
+                ToolTip = name,
+            };
+
+            var chosen = color;
+            button.Click += (_, _) =>
+            {
+                HideFlyout();
+                ApplyColor(chosen);
+            };
+
+            row.Children.Add(button);
+        }
+
+        FlyoutItems.Children.Add(row);
+        ShowFlyout(ColorButton);
+    }
+
+    private void OnThicknessClick(object sender, RoutedEventArgs e)
+    {
+        if (!_markupEnabled)
+        {
+            return;
+        }
+
+        FlyoutItems.Children.Clear();
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        foreach (var thickness in ThicknessOrder)
+        {
+            var line = new Border
+            {
+                Width = 18,
+                Height = thickness,
+                CornerRadius = new CornerRadius(thickness / 2),
+                Background = new SolidColorBrush(_color),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+
+            var button = new ToggleButton
+            {
+                Style = (Style)FindResource("OverlayToggle"),
+                IsChecked = Math.Abs(_thickness - thickness) < 0.1,
+                ToolTip = $"{thickness:0} px",
+                Content = line,
+            };
+
+            var chosen = thickness;
+            button.Click += (_, _) =>
+            {
+                HideFlyout();
+                ApplyThickness(chosen);
+            };
+
+            row.Children.Add(button);
+        }
+
+        FlyoutItems.Children.Add(row);
+        ShowFlyout(ThicknessButton);
     }
 
     private void OnUndoClick(object sender, RoutedEventArgs e) => UndoRequested?.Invoke(this, EventArgs.Empty);
@@ -218,14 +377,9 @@ public partial class CaptureToolbar : UserControl
 
     private void OnClearClick(object sender, RoutedEventArgs e) => ClearRequested?.Invoke(this, EventArgs.Empty);
 
-    private void ActivateTool(QuickMarkupTool tool)
+    private void ApplyTool(QuickMarkupTool tool)
     {
         if (!_markupEnabled)
-        {
-            return;
-        }
-
-        if (tool == QuickMarkupTool.None)
         {
             return;
         }
@@ -235,11 +389,18 @@ public partial class CaptureToolbar : UserControl
         ToolChanged?.Invoke(this, tool);
     }
 
-    private void SelectShape(ShapeKind shape)
+    private void ApplyColor(Color color)
     {
-        _shape = shape;
-        HideFlyout();
-        ShapeChanged?.Invoke(this, shape);
+        _color = color;
+        UpdateColorVisual();
+        ColorChanged?.Invoke(this, color);
+    }
+
+    private void ApplyThickness(double thickness)
+    {
+        _thickness = Math.Clamp(thickness, 1, 20);
+        UpdateThicknessVisual();
+        ThicknessChanged?.Invoke(this, _thickness);
     }
 
     private void AddFlyoutItem(string text, string? gesture, Action action)
@@ -324,16 +485,10 @@ public partial class CaptureToolbar : UserControl
 
     private void UpdateToolButtons()
     {
-        _suppress = true;
-        ToolPen.IsChecked = _tool == QuickMarkupTool.Pen;
-        ToolHighlighter.IsChecked = _tool == QuickMarkupTool.Highlighter;
-        ToolShape.IsChecked = _tool == QuickMarkupTool.Shape;
-        ToolEraser.IsChecked = _tool == QuickMarkupTool.Eraser;
-        ToolPen.IsEnabled = _markupEnabled;
-        ToolHighlighter.IsEnabled = _markupEnabled;
-        ToolShape.IsEnabled = _markupEnabled;
-        ToolEraser.IsEnabled = _markupEnabled;
-        _suppress = false;
+        ToolPickerButton.IsEnabled = _markupEnabled;
+        ColorButton.IsEnabled = _markupEnabled;
+        ThicknessButton.IsEnabled = _markupEnabled;
+        ToolIconHost.Content = CreateToolIcon(_tool);
         UpdateHistoryButtons();
     }
 
@@ -344,4 +499,75 @@ public partial class CaptureToolbar : UserControl
         RedoButton.IsEnabled = enabled && _canRedo;
         ClearButton.IsEnabled = enabled && _hasAnnotations;
     }
+
+    private void UpdateColorVisual()
+    {
+        var brush = new SolidColorBrush(_color);
+        brush.Freeze();
+        ColorSwatch.Fill = brush;
+
+        if (ThicknessPreview is not null)
+        {
+            ThicknessPreview.Background = brush;
+        }
+    }
+
+    private void UpdateThicknessVisual()
+    {
+        var height = Math.Clamp(_thickness, 1, 14);
+        ThicknessPreview.Height = height;
+        ThicknessPreview.CornerRadius = new CornerRadius(height / 2);
+    }
+
+    private FrameworkElement CreateToolIcon(QuickMarkupTool tool)
+    {
+        if (tool == QuickMarkupTool.Number)
+        {
+            var grid = new Grid { Width = 16, Height = 16 };
+            grid.Children.Add(new Ellipse
+            {
+                Stroke = (Brush)FindResource("OvText"),
+                StrokeThickness = 1.4,
+                Fill = Brushes.Transparent,
+            });
+            grid.Children.Add(new TextBlock
+            {
+                Text = "1",
+                Foreground = (Brush)FindResource("OvText"),
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 9,
+                FontWeight = FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            return grid;
+        }
+
+        var path = new Path
+        {
+            Style = (Style)FindResource("OverlayIconPath"),
+            Data = (Geometry)FindResource(GetToolIconKey(tool)),
+        };
+        return path;
+    }
+
+    private static string GetToolIconKey(QuickMarkupTool tool) => tool switch
+    {
+        QuickMarkupTool.Line => "IconLine",
+        QuickMarkupTool.Ellipse => "IconEllipse",
+        QuickMarkupTool.Arrow => "IconArrow",
+        _ => "IconRectangle",
+    };
+
+    private static string GetToolName(QuickMarkupTool tool) => tool switch
+    {
+        QuickMarkupTool.Line => "Линия",
+        QuickMarkupTool.Ellipse => "Овал",
+        QuickMarkupTool.Arrow => "Стрелка",
+        QuickMarkupTool.Number => "Порядковый номер",
+        _ => "Прямоугольник",
+    };
+
+    private static bool ColorsEqual(Color left, Color right) =>
+        left.R == right.R && left.G == right.G && left.B == right.B;
 }

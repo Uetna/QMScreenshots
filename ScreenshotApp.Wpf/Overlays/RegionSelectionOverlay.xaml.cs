@@ -33,6 +33,7 @@ public partial class RegionSelectionOverlay : Window
     private const double MinPhysicalSize = 4;
     private const double HandleTolerance = 6;
     private const double ToolbarGap = 8;
+    private const double TopPanelMargin = 12;
     private const int HintDurationMilliseconds = 2500;
     private static readonly IntPtr HwndTopmost = new(-1);
 
@@ -49,6 +50,8 @@ public partial class RegionSelectionOverlay : Window
     private bool _dragged;
     private bool _finished;
     private bool _hintShown;
+    private bool _active;
+    private bool _toolbarSuppressed;
     private bool _markupEnabled = true;
     private bool _freeformClosed;
     private readonly List<Point> _freeformPoints = new();
@@ -113,19 +116,41 @@ public partial class RegionSelectionOverlay : Window
 
     public void SetActive(bool active)
     {
-        Toolbar.SetActive(active);
+        _active = active;
+        UpdateToolbarVisibility();
 
-        if (!active)
+        if (active && !_hintShown)
+        {
+            ShowHint(_mode == SelectionMode.FullScreen
+                ? "Весь экран · Enter — захват"
+                : "Выделите фрагмент · Esc — отмена");
+        }
+    }
+
+    private void UpdateToolbarVisibility()
+    {
+        var visible = _active && !_toolbarSuppressed;
+        Toolbar.SetActive(visible);
+
+        if (visible)
+        {
+            PositionToolbar();
+        }
+    }
+
+    /// <summary>
+    /// Скрывает панель на время формирования фрагмента: после отпускания мыши
+    /// она снова появляется под выделением (или сверху по центру).
+    /// </summary>
+    private void SuppressToolbar(bool suppress)
+    {
+        if (_toolbarSuppressed == suppress)
         {
             return;
         }
 
-        PositionToolbar();
-
-        if (!_hintShown)
-        {
-            ShowHint("Esc — отмена · Ctrl+Enter — захват");
-        }
+        _toolbarSuppressed = suppress;
+        UpdateToolbarVisibility();
     }
 
     private void OnViewSizeChanged()
@@ -160,7 +185,8 @@ public partial class RegionSelectionOverlay : Window
             MarkupLayer.SetTool(tool);
             UpdateMarkupHistory();
         };
-        Toolbar.ShapeChanged += (_, shape) => MarkupLayer.SetShape(shape, activateTool: false);
+        Toolbar.ColorChanged += (_, color) => MarkupLayer.SetColor(color);
+        Toolbar.ThicknessChanged += (_, thickness) => MarkupLayer.SetThickness(thickness);
         Toolbar.UndoRequested += (_, _) => MarkupLayer.Undo();
         Toolbar.RedoRequested += (_, _) => MarkupLayer.Redo();
         Toolbar.ClearRequested += (_, _) => MarkupLayer.Clear();
@@ -183,13 +209,17 @@ public partial class RegionSelectionOverlay : Window
             Canvas.SetLeft(MarkupLayer, 0);
             Canvas.SetTop(MarkupLayer, 0);
 
+            _selectionRect = Rect.Empty;
+            _windowUnderCursor = null;
+
             Toolbar.SetMode(_mode);
-            Toolbar.SetTool(QuickMarkupTool.None);
             Toolbar.SetMarkupEnabled(true);
+            MarkupLayer.SetTool(Toolbar.Tool);
+            MarkupLayer.SetColor(Toolbar.Color);
+            MarkupLayer.SetThickness(Toolbar.Thickness);
             Toolbar.SetCompactMode(width < 720);
             UpdateMarkupHistory();
 
-            InitializeSelection();
             UpdateChrome();
         }
         catch (Exception ex)
@@ -201,33 +231,6 @@ public partial class RegionSelectionOverlay : Window
         }
 
         Opacity = 1;
-    }
-
-    private void InitializeSelection()
-    {
-        _selectionRect = new Rect(0, 0, ViewWidth, ViewHeight);
-        _windowUnderCursor = null;
-
-        var cursor = GetCursorPosition();
-        if (!Monitor.Bounds.Contains(cursor.X, cursor.Y))
-        {
-            return;
-        }
-
-        var window = WindowEnumerator.GetWindowAt(cursor.X, cursor.Y);
-        if (window is null || !window.CanBeCaptured || window.IsShellWindow)
-        {
-            return;
-        }
-
-        var local = ToLocalRect(window.Bounds);
-        if (local.IsEmpty)
-        {
-            return;
-        }
-
-        _selectionRect = local;
-        _windowUnderCursor = window;
     }
 
     private void ApplyMode(SelectionMode mode)
@@ -242,41 +245,30 @@ public partial class RegionSelectionOverlay : Window
         MarkupLayer.Clear();
         Toolbar.SetMode(mode);
 
-        _markupEnabled = mode == SelectionMode.Rectangle;
+        _markupEnabled = mode != SelectionMode.Window;
         Toolbar.SetMarkupEnabled(_markupEnabled);
-
-        if (!_markupEnabled)
-        {
-            MarkupLayer.SetTool(QuickMarkupTool.None);
-            Toolbar.SetTool(QuickMarkupTool.None);
-        }
+        MarkupLayer.SetTool(_markupEnabled ? Toolbar.Tool : QuickMarkupTool.None);
 
         _freeformPoints.Clear();
         _freeformClosed = false;
         _drag = DragKind.None;
+        _windowUnderCursor = null;
         WindowHighlight.Visibility = Visibility.Collapsed;
+        SuppressToolbar(false);
 
         switch (mode)
         {
-            case SelectionMode.Freeform:
-                _selectionRect = Rect.Empty;
-                        _windowUnderCursor = null;
-                break;
-
             case SelectionMode.FullScreen:
                 _selectionRect = new Rect(0, 0, ViewWidth, ViewHeight);
-                        break;
+                break;
 
             case SelectionMode.Window:
+                _selectionRect = Rect.Empty;
                 EnsureWindowUnderCursor(force: true);
                 break;
 
             default:
-                if (_selectionRect.IsEmpty)
-                {
-                    _selectionRect = new Rect(0, 0, ViewWidth, ViewHeight);
-                }
-
+                _selectionRect = Rect.Empty;
                 break;
         }
 
@@ -484,6 +476,7 @@ public partial class RegionSelectionOverlay : Window
         _drag = DragKind.None;
         _activeHandle = SelectionHandle.None;
         _dragged = false;
+        SuppressToolbar(false);
         UpdateChrome();
     }
 
@@ -657,13 +650,87 @@ public partial class RegionSelectionOverlay : Window
         _mode = SelectionMode.Rectangle;
         _selectionRect = ToLocalRect(physicalRect);
         _markupEnabled = true;
+        _active = true;
+        _toolbarSuppressed = false;
 
         Toolbar.SetMode(_mode);
         Toolbar.SetMarkupEnabled(true);
-        Toolbar.SetTool(QuickMarkupTool.None);
+        MarkupLayer.SetTool(Toolbar.Tool);
+        MarkupLayer.SetColor(Toolbar.Color);
+        MarkupLayer.SetThickness(Toolbar.Thickness);
         Toolbar.SetActive(true);
 
         PrepareForRender();
+    }
+
+    internal void ApplyTestFullScreen()
+    {
+        _mode = SelectionMode.FullScreen;
+        _selectionRect = new Rect(0, 0, ViewWidth, ViewHeight);
+        _markupEnabled = true;
+        _active = true;
+        _toolbarSuppressed = false;
+
+        Toolbar.SetMode(_mode);
+        Toolbar.SetMarkupEnabled(true);
+        MarkupLayer.SetTool(Toolbar.Tool);
+        Toolbar.SetActive(true);
+
+        PrepareForRender();
+    }
+
+    internal void ApplyTestInitial()
+    {
+        _mode = SelectionMode.Rectangle;
+        _selectionRect = Rect.Empty;
+        _windowUnderCursor = null;
+        _markupEnabled = true;
+        _freeformPoints.Clear();
+        _freeformClosed = false;
+        _active = true;
+        _toolbarSuppressed = false;
+
+        Toolbar.SetMode(_mode);
+        Toolbar.SetMarkupEnabled(true);
+        MarkupLayer.SetTool(Toolbar.Tool);
+        MarkupLayer.SetColor(Toolbar.Color);
+        MarkupLayer.SetThickness(Toolbar.Thickness);
+        Toolbar.SetActive(true);
+
+        PrepareForRender();
+    }
+
+    internal void ApplyTestStroke(QuickMarkupTool tool)
+    {
+        if (_selectionRect.IsEmpty)
+        {
+            throw new InvalidOperationException("Для штриха нужно выделение.");
+        }
+
+        Toolbar.SetTool(tool);
+        MarkupLayer.SetTool(tool);
+
+        var y = _selectionRect.Top + _selectionRect.Height * 0.5;
+        var start = new Point(_selectionRect.Left + _selectionRect.Width * 0.2, y);
+        var endY = tool is QuickMarkupTool.Rectangle or QuickMarkupTool.Ellipse
+            ? y + _selectionRect.Height * 0.25
+            : y;
+        var end = new Point(_selectionRect.Left + _selectionRect.Width * 0.8, endY);
+
+        if (!TryBeginMarkup(start))
+        {
+            throw new InvalidOperationException($"Инструмент {tool} не начал штрих.");
+        }
+
+        if (tool != QuickMarkupTool.Number)
+        {
+            MarkupLayer.Update(end);
+        }
+
+        MarkupLayer.End();
+        _drag = DragKind.None;
+        ReleaseMouseCapture();
+        UpdateMarkupHistory();
     }
 
     internal void ApplyTestFreeform(PixelRect physicalBounds, IReadOnlyList<PixelPoint> physicalPolygon)
@@ -671,7 +738,9 @@ public partial class RegionSelectionOverlay : Window
         ArgumentNullException.ThrowIfNull(physicalPolygon);
 
         _mode = SelectionMode.Freeform;
-        _markupEnabled = false;
+        _markupEnabled = true;
+        _active = true;
+        _toolbarSuppressed = false;
         _selectionRect = ToLocalRect(physicalBounds);
         _freeformPoints.Clear();
         _freeformClosed = true;
@@ -684,9 +753,8 @@ public partial class RegionSelectionOverlay : Window
         }
 
         Toolbar.SetMode(_mode);
-        Toolbar.SetMarkupEnabled(false);
-        Toolbar.SetTool(QuickMarkupTool.None);
-        MarkupLayer.SetTool(QuickMarkupTool.None);
+        Toolbar.SetMarkupEnabled(true);
+        MarkupLayer.SetTool(Toolbar.Tool);
         Toolbar.SetActive(true);
 
         PrepareForRender();
@@ -694,7 +762,7 @@ public partial class RegionSelectionOverlay : Window
 
     internal void ApplyTestMarkup()
     {
-        MarkupLayer.SetTool(QuickMarkupTool.Pen);
+        MarkupLayer.SetTool(QuickMarkupTool.Rectangle);
         MarkupLayer.AddSampleForTest();
         UpdateMarkupHistory();
     }
@@ -719,17 +787,42 @@ public partial class RegionSelectionOverlay : Window
         UpdateLayout();
     }
 
+    internal void ApplyTestToolFlyout()
+    {
+        Toolbar.OpenToolsMenuForTest();
+        UpdateChrome();
+        UpdateLayout();
+    }
+
+    internal void ApplyTestColorFlyout()
+    {
+        Toolbar.OpenColorMenuForTest();
+        UpdateChrome();
+        UpdateLayout();
+    }
+
+    internal void ApplyTestThicknessFlyout()
+    {
+        Toolbar.OpenThicknessMenuForTest();
+        UpdateChrome();
+        UpdateLayout();
+    }
+
     internal RegionSelectionResult? BuildResultForTest(CaptureAction action) =>
         TryBuildResult(action, out var result) ? result : null;
 
     internal void ApplyTestHint(bool visible)
     {
-        HintBadge.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
-
         if (visible)
         {
-            UpdateHintPosition();
+            ShowHint(_mode == SelectionMode.FullScreen
+                ? "Весь экран · Enter — захват"
+                : "Выделите фрагмент · Esc — отмена");
+            return;
         }
+
+        _hintTimer.Stop();
+        HintBadge.Visibility = Visibility.Collapsed;
     }
 
     private void PrepareForRender()
@@ -738,7 +831,9 @@ public partial class RegionSelectionOverlay : Window
         Canvas.SetLeft(MarkupLayer, 0);
         Canvas.SetTop(MarkupLayer, 0);
         MarkupLayer.SetClip(_selectionRect);
-        MarkupLayer.Visibility = _markupEnabled ? Visibility.Visible : Visibility.Collapsed;
+        MarkupLayer.Visibility = _markupEnabled && _mode != SelectionMode.Window
+            ? Visibility.Visible
+            : Visibility.Collapsed;
 
         UpdateChrome();
         UpdateLayout();
@@ -764,6 +859,7 @@ public partial class RegionSelectionOverlay : Window
         _freeformClosed = false;
         _selectionRect = Rect.Empty;
         MarkupLayer.Clear();
+        SuppressToolbar(true);
         AppendFreeformPoint(point);
         CaptureMouse();
         UpdateChrome();
@@ -799,6 +895,7 @@ public partial class RegionSelectionOverlay : Window
             _freeformPoints.Clear();
             _freeformClosed = false;
             _selectionRect = Rect.Empty;
+            SuppressToolbar(false);
             UpdateChrome();
             ShowHint("Нарисуйте замкнутую область");
             return;
@@ -806,6 +903,7 @@ public partial class RegionSelectionOverlay : Window
 
         _selectionRect = bounds;
         _freeformClosed = true;
+        SuppressToolbar(false);
         UpdateChrome();
     }
 
@@ -830,6 +928,7 @@ public partial class RegionSelectionOverlay : Window
 
         _drag = DragKind.New;
         MarkupLayer.Clear();
+        SuppressToolbar(true);
         _selectionRect = new Rect(point, point);
         CaptureMouse();
         UpdateChrome();
@@ -838,28 +937,38 @@ public partial class RegionSelectionOverlay : Window
     private void FinishNewSelection()
     {
         var physical = ToPhysicalRect(_selectionRect);
+        var invalid = physical.Width < MinPhysicalSize || physical.Height < MinPhysicalSize;
 
-        if (physical.Width < MinPhysicalSize || physical.Height < MinPhysicalSize)
+        if (invalid)
         {
-            _selectionRect = _selectionBeforeDrag.IsEmpty
-                ? new Rect(0, 0, ViewWidth, ViewHeight)
-                : _selectionBeforeDrag;
-
-            UpdateChrome();
-            return;
+            _selectionRect = _selectionBeforeDrag;
         }
 
+        SuppressToolbar(false);
         UpdateChrome();
+
+        if (invalid)
+        {
+            ShowHint("Выделите фрагмент мышью");
+        }
     }
 
     private bool TryBeginMarkup(Point point)
     {
-        if (!_markupEnabled || _mode != SelectionMode.Rectangle || MarkupLayer.Tool == QuickMarkupTool.None)
+        if (!_markupEnabled || _mode == SelectionMode.Window || MarkupLayer.Tool == QuickMarkupTool.None)
         {
             return false;
         }
 
         if (_selectionRect.IsEmpty || !_selectionRect.Contains(point))
+        {
+            return false;
+        }
+
+        // Маркеры изменения размера важнее рисования: иначе активный инструмент
+        // не даст изменить границы фрагмента.
+        if (_mode == SelectionMode.Rectangle
+            && HitTestHandle(point) is not SelectionHandle.None and not SelectionHandle.Move)
         {
             return false;
         }
@@ -872,26 +981,15 @@ public partial class RegionSelectionOverlay : Window
 
     private void ToggleMarkup()
     {
-        if (_mode != SelectionMode.Rectangle)
+        if (_mode == SelectionMode.Window)
         {
-            ShowHint("Быстрая разметка доступна только для прямоугольника");
+            ShowHint("Быстрая разметка недоступна для захвата окна");
             return;
         }
 
         _markupEnabled = !_markupEnabled;
-
-        if (!_markupEnabled)
-        {
-            MarkupLayer.Cancel();
-            MarkupLayer.SetTool(QuickMarkupTool.None);
-            Toolbar.SetTool(QuickMarkupTool.None);
-        }
-        else
-        {
-            MarkupLayer.SetTool(QuickMarkupTool.Pen);
-            Toolbar.SetTool(QuickMarkupTool.Pen);
-        }
-
+        MarkupLayer.Cancel();
+        MarkupLayer.SetTool(_markupEnabled ? Toolbar.Tool : QuickMarkupTool.None);
         Toolbar.SetMarkupEnabled(_markupEnabled);
         UpdateChrome();
     }
@@ -1009,7 +1107,7 @@ public partial class RegionSelectionOverlay : Window
             PositionHandles(_selectionRect);
         }
 
-        MarkupLayer.Visibility = _markupEnabled && _mode == SelectionMode.Rectangle
+        MarkupLayer.Visibility = _markupEnabled && _mode != SelectionMode.Window
             ? Visibility.Visible
             : Visibility.Collapsed;
         MarkupLayer.SetClip(_selectionRect);
@@ -1177,9 +1275,11 @@ public partial class RegionSelectionOverlay : Window
     {
         HintBadge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         var width = HintBadge.DesiredSize.Width;
+        var height = HintBadge.DesiredSize.Height;
         var left = Math.Max(8, (ViewWidth - width) / 2);
+        var top = Math.Max(8, ViewHeight - height - 24);
         Canvas.SetLeft(HintBadge, left);
-        Canvas.SetTop(HintBadge, 24);
+        Canvas.SetTop(HintBadge, top);
     }
 
     private void PositionToolbar()
@@ -1194,26 +1294,28 @@ public partial class RegionSelectionOverlay : Window
         var viewWidth = ViewWidth;
         var viewHeight = ViewHeight;
 
-        double left;
-        double selectionTop;
-        double selectionBottom;
+        var topCenter = _mode is SelectionMode.FullScreen or SelectionMode.Window
+            || _selectionRect.IsEmpty;
 
-        if (!_selectionRect.IsEmpty)
+        if (topCenter)
         {
-            left = _selectionRect.Left;
-            selectionTop = _selectionRect.Top;
-            selectionBottom = _selectionRect.Bottom;
-        }
-        else
-        {
-            left = (viewWidth - size.Width) / 2;
-            selectionTop = viewHeight;
-            selectionBottom = viewHeight - 24;
+            var centered = Math.Clamp(
+                (viewWidth - size.Width) / 2,
+                ToolbarGap,
+                Math.Max(ToolbarGap, viewWidth - size.Width - ToolbarGap));
+
+            Toolbar.FlyoutOpensBelow = true;
+            Canvas.SetLeft(Toolbar, centered);
+            Canvas.SetTop(Toolbar, TopPanelMargin);
+            return;
         }
 
-        left = Math.Clamp(left, ToolbarGap, Math.Max(ToolbarGap, viewWidth - size.Width - ToolbarGap));
+        var left = Math.Clamp(
+            _selectionRect.Left,
+            ToolbarGap,
+            Math.Max(ToolbarGap, viewWidth - size.Width - ToolbarGap));
 
-        var below = selectionBottom + ToolbarGap;
+        var below = _selectionRect.Bottom + ToolbarGap;
         double top;
         var flyoutBelow = false;
 
@@ -1221,9 +1323,9 @@ public partial class RegionSelectionOverlay : Window
         {
             top = below;
         }
-        else if (selectionTop - size.Height - ToolbarGap >= ToolbarGap)
+        else if (_selectionRect.Top - size.Height - ToolbarGap >= ToolbarGap)
         {
-            top = selectionTop - size.Height - ToolbarGap;
+            top = _selectionRect.Top - size.Height - ToolbarGap;
             flyoutBelow = true;
         }
         else
@@ -1465,7 +1567,7 @@ public partial class RegionSelectionOverlay : Window
             return false;
         }
 
-        var markup = _markupEnabled && _mode == SelectionMode.Rectangle
+        var markup = _markupEnabled && _mode != SelectionMode.Window
             ? MarkupLayer.RenderMarkup(Monitor, region)
             : null;
 

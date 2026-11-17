@@ -58,6 +58,17 @@ internal static class UiSelfTest
                 (int)(monitor.Bounds.Width * 0.4),
                 (int)(monitor.Bounds.Height * 0.3));
 
+            overlay.ApplyTestInitial();
+            overlay.ApplyTestHint(true);
+            overlay.UpdateLayout();
+            RenderContent(overlay, Path.Combine(directory, "overlay-initial.png"));
+
+            var fullOverlay = CreateOverlay(monitor);
+            fullOverlay.ApplyTestFullScreen();
+            fullOverlay.ApplyTestHint(true);
+            fullOverlay.UpdateLayout();
+            RenderContent(fullOverlay, Path.Combine(directory, "overlay-fullscreen.png"));
+
             overlay.ApplyTestSelection(selection);
             overlay.ApplyTestHint(true);
             overlay.UpdateLayout();
@@ -66,7 +77,23 @@ internal static class UiSelfTest
             overlay.ApplyTestFlyout();
             RenderContent(overlay, Path.Combine(directory, "overlay-flyout.png"));
 
+            overlay.ApplyTestToolFlyout();
+            RenderContent(overlay, Path.Combine(directory, "overlay-tools.png"));
+
+            overlay.ApplyTestColorFlyout();
+            RenderContent(overlay, Path.Combine(directory, "overlay-colors.png"));
+
+            overlay.ApplyTestThicknessFlyout();
+            RenderContent(overlay, Path.Combine(directory, "overlay-thickness.png"));
+
+            overlay.ApplyTestStroke(QuickMarkupTool.Line);
+            overlay.ApplyTestStroke(QuickMarkupTool.Rectangle);
+            overlay.ApplyTestStroke(QuickMarkupTool.Ellipse);
+            overlay.ApplyTestStroke(QuickMarkupTool.Arrow);
+            overlay.ApplyTestStroke(QuickMarkupTool.Number);
             overlay.ApplyTestMarkup();
+            RenderContent(overlay, Path.Combine(directory, "overlay-markup.png"));
+
             var markup = overlay.RenderTestMarkup()
                 ?? throw new InvalidOperationException("Разметка не отрендерена.");
 
@@ -98,6 +125,7 @@ internal static class UiSelfTest
                     $"Разметка не изменила пиксели после композитинга (непрозрачных пикселей: {opaque}).");
             }
 
+            report.Add("markup-tools: OK (линия, прямоугольник, овал, стрелка, номер)");
             report.Add($"overlay: OK ({monitor}), markup {markup.Width}x{markup.Height}");
         }
         catch (Exception ex)

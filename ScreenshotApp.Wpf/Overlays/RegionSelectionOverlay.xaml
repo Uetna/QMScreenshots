@@ -33,7 +33,9 @@
         </Style>
     </Window.Resources>
 
-    <Grid x:Name="RootGrid" Background="Transparent" ClipToBounds="True">
+    <!-- Alpha 1, а не 0: в «дыре» выделения нет затемнения, и при полностью прозрачном
+         фоне Windows пропускала клики сквозь layered-окно в приложение под ним. -->
+    <Grid x:Name="RootGrid" Background="#01000000" ClipToBounds="True">
         <Path x:Name="DimPath" Fill="#66000000" IsHitTestVisible="False" />
 
         <Canvas x:Name="OverlayCanvas" IsHitTestVisible="False">
