@@ -1,0 +1,201 @@
+<Window x:Class="ScreenshotApp.Wpf.Editor.EditorWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:editor="clr-namespace:ScreenshotApp.Wpf.Editor"
+        Title="HD Screenshot — редактор"
+        Width="1100"
+        Height="800"
+        MinWidth="720"
+        MinHeight="480"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource AppBackgroundBrush}"
+        UseLayoutRounding="True">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0"
+                Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource BorderBrush}"
+                BorderThickness="0,0,0,1"
+                Padding="10,7">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="UndoButton"
+                            Style="{StaticResource ToolButtonStyle}"
+                            Content="↶"
+                            FontSize="16"
+                            ToolTip="Отменить (Ctrl+Z)"
+                            Click="OnUndoClick" />
+                    <Button x:Name="RedoButton"
+                            Style="{StaticResource ToolButtonStyle}"
+                            Content="↷"
+                            FontSize="16"
+                            ToolTip="Повторить (Ctrl+Y)"
+                            Click="OnRedoClick" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <RadioButton x:Name="RectangleTool"
+                                 GroupName="Tools"
+                                 Style="{StaticResource ToolRadioStyle}"
+                                 Content="▭"
+                                 Tag="Rectangle"
+                                 ToolTip="Прямоугольник"
+                                 Checked="OnToolChecked" />
+                    <RadioButton GroupName="Tools"
+                                 Style="{StaticResource ToolRadioStyle}"
+                                 Content="◯"
+                                 Tag="Ellipse"
+                                 ToolTip="Эллипс"
+                                 Checked="OnToolChecked" />
+                    <RadioButton GroupName="Tools"
+                                 Style="{StaticResource ToolRadioStyle}"
+                                 Content="↗"
+                                 Tag="Arrow"
+                                 ToolTip="Стрелка"
+                                 Checked="OnToolChecked" />
+                    <RadioButton GroupName="Tools"
+                                 Style="{StaticResource ToolRadioStyle}"
+                                 Content="T"
+                                 Tag="Text"
+                                 ToolTip="Текст"
+                                 Checked="OnToolChecked" />
+                    <RadioButton GroupName="Tools"
+                                 Style="{StaticResource ToolRadioStyle}"
+                                 Content="✎"
+                                 Tag="Pen"
+                                 ToolTip="Карандаш"
+                                 Checked="OnToolChecked" />
+                    <RadioButton GroupName="Tools"
+                                 Style="{StaticResource ToolRadioStyle}"
+                                 Content="①"
+                                 Tag="Step"
+                                 ToolTip="Маркировка шагов"
+                                 Checked="OnToolChecked" />
+                    <RadioButton GroupName="Tools"
+                                 Style="{StaticResource ToolRadioStyle}"
+                                 Content="▒"
+                                 Tag="Blur"
+                                 ToolTip="Размытие"
+                                 Checked="OnToolChecked" />
+
+                    <Rectangle Width="1" Fill="{StaticResource BorderBrush}" Margin="8,3" />
+
+                    <RadioButton x:Name="RedColor"
+                                 GroupName="Colors"
+                                 Style="{StaticResource ColorRadioStyle}"
+                                 Background="#FFEF4444"
+                                 ToolTip="Красный"
+                                 IsChecked="True"
+                                 Checked="OnColorChecked" />
+                    <RadioButton GroupName="Colors"
+                                 Style="{StaticResource ColorRadioStyle}"
+                                 Background="#FFF59E0B"
+                                 ToolTip="Жёлтый"
+                                 Checked="OnColorChecked" />
+                    <RadioButton GroupName="Colors"
+                                 Style="{StaticResource ColorRadioStyle}"
+                                 Background="#FF22C55E"
+                                 ToolTip="Зелёный"
+                                 Checked="OnColorChecked" />
+                    <RadioButton GroupName="Colors"
+                                 Style="{StaticResource ColorRadioStyle}"
+                                 Background="#FF3B82F6"
+                                 ToolTip="Синий"
+                                 Checked="OnColorChecked" />
+                    <RadioButton GroupName="Colors"
+                                 Style="{StaticResource ColorRadioStyle}"
+                                 Background="#FFF8FAFC"
+                                 ToolTip="Белый"
+                                 Checked="OnColorChecked" />
+                    <RadioButton GroupName="Colors"
+                                 Style="{StaticResource ColorRadioStyle}"
+                                 Background="#FF111827"
+                                 ToolTip="Чёрный"
+                                 Checked="OnColorChecked" />
+
+                    <Rectangle Width="1" Fill="{StaticResource BorderBrush}" Margin="8,3" />
+
+                    <RadioButton GroupName="Thickness"
+                                 Style="{StaticResource ToolRadioStyle}"
+                                 Content="2"
+                                 FontSize="11"
+                                 MinWidth="28"
+                                 Tag="2"
+                                 ToolTip="Тонкая линия"
+                                 Checked="OnThicknessChecked" />
+                    <RadioButton GroupName="Thickness"
+                                 Style="{StaticResource ToolRadioStyle}"
+                                 Content="4"
+                                 FontSize="12"
+                                 MinWidth="28"
+                                 Tag="4"
+                                 IsChecked="True"
+                                 ToolTip="Средняя линия"
+                                 Checked="OnThicknessChecked" />
+                    <RadioButton GroupName="Thickness"
+                                 Style="{StaticResource ToolRadioStyle}"
+                                 Content="6"
+                                 FontSize="14"
+                                 MinWidth="28"
+                                 Tag="6"
+                                 ToolTip="Толстая линия"
+                                 Checked="OnThicknessChecked" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <Border Grid.Row="1" Padding="16" Background="{StaticResource AppBackgroundBrush}">
+            <Viewbox Stretch="Uniform"
+                     StretchDirection="DownOnly"
+                     HorizontalAlignment="Stretch"
+                     VerticalAlignment="Stretch">
+                <Border BorderBrush="{StaticResource BorderBrush}"
+                        BorderThickness="1"
+                        SnapsToDevicePixels="True">
+                    <editor:AnnotationCanvas x:Name="Canvas" />
+                </Border>
+            </Viewbox>
+        </Border>
+
+        <Border Grid.Row="2"
+                Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource BorderBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="12,9">
+            <DockPanel LastChildFill="True">
+                <TextBlock x:Name="InfoText"
+                           DockPanel.Dock="Left"
+                           Style="{StaticResource MutedText}"
+                           VerticalAlignment="Center"
+                           Margin="4,0,16,0" />
+
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Копировать"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            ToolTip="Скопировать в буфер обмена (Ctrl+C)"
+                            Click="OnCopyClick" />
+                    <Button Content="Сохранить"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            ToolTip="Сохранить файл (Ctrl+S)"
+                            Click="OnSaveClick" />
+                    <Button Content="Открыть папку"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Click="OnOpenFolderClick" />
+                    <Button Content="Закрепить"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            ToolTip="Закрепить поверх окон"
+                            Click="OnPinClick" />
+                    <Button Content="Закрыть"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Click="OnCloseClick" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

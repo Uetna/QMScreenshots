@@ -1,0 +1,153 @@
+<Window x:Class="ScreenshotApp.Wpf.Views.SettingsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Настройки — HD Screenshot"
+        Width="620"
+        Height="760"
+        MinWidth="560"
+        MinHeight="600"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource AppBackgroundBrush}"
+        UseLayoutRounding="True">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="20,18,20,8">
+            <StackPanel>
+                <TextBlock Text="Сохранение" Style="{StaticResource HeaderText}" Margin="0,0,0,10" />
+
+                <TextBlock Text="Папка для снимков" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="FolderBox" Grid.Column="0" VerticalContentAlignment="Center" />
+                    <Button Grid.Column="1"
+                            Content="Обзор…"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="8,0,0,0"
+                            Click="OnBrowseFolderClick" />
+                </Grid>
+
+                <Grid Margin="0,0,0,12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                        <TextBlock Text="Формат файла" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                        <ComboBox x:Name="FormatBox" SelectionChanged="OnFormatChanged">
+                            <ComboBoxItem Content="PNG — без потерь" Tag="Png" />
+                            <ComboBoxItem Content="JPEG — меньший размер" Tag="Jpeg" />
+                        </ComboBox>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                        <TextBlock x:Name="QualityLabel" Text="Качество JPEG" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                        <DockPanel>
+                            <TextBlock x:Name="QualityText" DockPanel.Dock="Right" Text="92" Width="34" TextAlignment="Right" VerticalAlignment="Center" />
+                            <Slider x:Name="QualitySlider" Minimum="40" Maximum="100" Value="92" TickFrequency="1" IsSnapToTickEnabled="True" ValueChanged="OnQualityChanged" />
+                        </DockPanel>
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="Шаблон имени файла" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                <TextBox x:Name="TemplateBox" TextChanged="OnTemplateChanged" />
+                <TextBlock Style="{StaticResource MutedText}"
+                           FontSize="11"
+                           Margin="0,4,0,0"
+                           Text="Доступны шаблоны даты: {yyyy} {MM} {dd} {HH} {mm} {ss}. Недопустимые символы заменяются на «-»." />
+                <Border Background="{StaticResource SurfaceBrush}"
+                        BorderBrush="{StaticResource BorderBrush}"
+                        BorderThickness="1"
+                        CornerRadius="4"
+                        Padding="10,6"
+                        Margin="0,8,0,16">
+                    <TextBlock x:Name="PreviewText" Style="{StaticResource MutedText}" TextTrimming="CharacterEllipsis" />
+                </Border>
+
+                <Rectangle Height="1" Fill="{StaticResource BorderBrush}" Margin="0,0,0,16" />
+
+                <TextBlock Text="Горячие клавиши" Style="{StaticResource HeaderText}" Margin="0,0,0,10" />
+
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                        <TextBlock Text="Захват области" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                        <TextBox x:Name="RegionHotkeyBox" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                        <TextBlock Text="Захват активного окна" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                        <TextBox x:Name="WindowHotkeyBox" />
+                    </StackPanel>
+                </Grid>
+                <TextBlock Style="{StaticResource MutedText}"
+                           FontSize="11"
+                           Margin="0,0,0,16"
+                           Text="Формат: Ctrl+Shift+S. Модификаторы: Ctrl, Shift, Alt, Win. Изменения применяются после сохранения." />
+
+                <Rectangle Height="1" Fill="{StaticResource BorderBrush}" Margin="0,0,0,16" />
+
+                <TextBlock Text="История и поведение" Style="{StaticResource HeaderText}" Margin="0,0,0,10" />
+
+                <TextBlock Text="Сколько снимков хранить в истории" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
+                <DockPanel Margin="0,0,0,12">
+                    <TextBlock x:Name="HistoryLimitText" DockPanel.Dock="Right" Text="100" Width="90" TextAlignment="Right" VerticalAlignment="Center" />
+                    <Slider x:Name="HistoryLimitSlider" Minimum="10" Maximum="500" Value="100" TickFrequency="10" IsSnapToTickEnabled="True" ValueChanged="OnHistoryLimitChanged" />
+                </DockPanel>
+
+                <CheckBox x:Name="CopyCheck" Content="Копировать снимок в буфер обмена после захвата" />
+                <CheckBox x:Name="EditorCheck" Content="Открывать редактор после захвата" Margin="0,4,0,0" />
+
+                <Border Background="#15233B"
+                        BorderBrush="#2B4A78"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="12,9"
+                        Margin="0,16,0,4">
+                    <TextBlock Foreground="#FFA9C4EC"
+                               TextWrapping="Wrap"
+                               Text="Снимки остаются только на этом устройстве. HD Screenshot не выполняет сетевых запросов и не отправляет изображения в облако." />
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <Border Grid.Row="1"
+                Background="{StaticResource SurfaceBrush}"
+                BorderBrush="{StaticResource BorderBrush}"
+                BorderThickness="0,1,0,0"
+                Padding="16,10">
+            <DockPanel>
+                <TextBlock x:Name="ErrorText"
+                           DockPanel.Dock="Left"
+                           Foreground="#FFF87171"
+                           VerticalAlignment="Center"
+                           TextWrapping="Wrap"
+                           MaxWidth="330"
+                           Visibility="Collapsed" />
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button Content="Открыть папку"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Click="OnOpenFolderClick" />
+                    <Button Content="Отмена"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            Click="OnCancelClick" />
+                    <Button Content="Сохранить"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Click="OnSaveClick" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

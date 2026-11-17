@@ -1,0 +1,1629 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Threading;
+using ScreenshotApp.Core.Capture;
+using ScreenshotApp.Core.Logging;
+
+namespace ScreenshotApp.Wpf.Overlays;
+
+/// <summary>
+/// Полноэкранный оверлей одного монитора в стиле Snipping Tool: затемнение, немедленное
+/// выделение, белый пунктир с уголками, быстрая разметка и нижняя панель действий.
+/// Координаты выделения переводятся в физические пиксели с учётом DPI монитора.
+/// </summary>
+public partial class RegionSelectionOverlay : Window
+{
+    private const int SwpShowWindow = 0x0040;
+    private const int SwpNoActivate = 0x0010;
+    private const int SwpFrameChanged = 0x0020;
+    private const int GwlStyle = -16;
+    private const int GwlExStyle = -20;
+    private const long WsCaption = 0x00C00000L;
+    private const long WsThickFrame = 0x00040000L;
+    private const long WsBorder = 0x00800000L;
+    private const long WsDlgFrame = 0x00400000L;
+    private const long WsExToolWindow = 0x00000080L;
+    private const int DwmwaNcRenderingPolicy = 2;
+    private const int DwmNcrpDisabled = 1;
+    private const int WindowQueryIntervalMs = 60;
+    private const double MinPhysicalSize = 4;
+    private const double HandleTolerance = 6;
+    private const double ToolbarGap = 8;
+    private const int HintDurationMilliseconds = 2500;
+    private static readonly IntPtr HwndTopmost = new(-1);
+
+    private readonly DispatcherTimer _hintTimer;
+
+    private Rect _selectionRect = Rect.Empty;
+    private Rect _selectionBeforeDrag = Rect.Empty;
+    private Point _dragStart;
+    private DragKind _drag = DragKind.None;
+    private SelectionHandle _activeHandle = SelectionHandle.None;
+    private SelectionMode _mode = SelectionMode.Rectangle;
+    private WindowInfo? _windowUnderCursor;
+    private DateTime _lastWindowQueryUtc = DateTime.MinValue;
+    private bool _dragged;
+    private bool _finished;
+    private bool _hintShown;
+    private bool _markupEnabled = true;
+    private bool _freeformClosed;
+    private readonly List<Point> _freeformPoints = new();
+
+    public RegionSelectionOverlay(MonitorInfo monitor)
+    {
+        InitializeComponent();
+
+        Monitor = monitor ?? throw new ArgumentNullException(nameof(monitor));
+
+        _hintTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HintDurationMilliseconds) };
+        _hintTimer.Tick += (_, _) =>
+        {
+            _hintTimer.Stop();
+            HintBadge.Visibility = Visibility.Collapsed;
+        };
+
+        Loaded += OnLoaded;
+        SizeChanged += (_, _) => OnViewSizeChanged();
+        DpiChanged += (_, _) => Dispatcher.BeginInvoke(new Action(OnViewSizeChanged));
+        WireToolbar();
+    }
+
+    private enum DragKind
+    {
+        None,
+        New,
+        Move,
+        Resize,
+        Freeform,
+        Markup,
+    }
+
+    public MonitorInfo Monitor { get; }
+
+    public event EventHandler<RegionSelectionResult>? Completed;
+
+    public event EventHandler? Cancelled;
+
+    /// <summary>Оверлей стал активным: курсор вошёл на монитор или начато взаимодействие.</summary>
+    public event EventHandler? BecameActive;
+
+    private double ViewWidth => RootGrid.ActualWidth > 0
+        ? RootGrid.ActualWidth
+        : ActualWidth > 0 ? ActualWidth : Monitor.Bounds.Width / ScaleX;
+
+    private double ViewHeight => RootGrid.ActualHeight > 0
+        ? RootGrid.ActualHeight
+        : ActualHeight > 0 ? ActualHeight : Monitor.Bounds.Height / ScaleY;
+
+    private double ScaleX => Monitor.ScaleX > 0 ? Monitor.ScaleX : 1;
+
+    private double ScaleY => Monitor.ScaleY > 0 ? Monitor.ScaleY : 1;
+
+    /// <summary>
+    /// Фактическое отношение физических пикселей монитора к DIP окна. В штатном режиме
+    /// совпадает с DPI монитора, но не зависит от кэша WPF при смене DPI.
+    /// </summary>
+    private double PixelScaleX => ViewWidth > 0 ? Monitor.Bounds.Width / ViewWidth : ScaleX;
+
+    private double PixelScaleY => ViewHeight > 0 ? Monitor.Bounds.Height / ViewHeight : ScaleY;
+
+    public void SetActive(bool active)
+    {
+        Toolbar.SetActive(active);
+
+        if (!active)
+        {
+            return;
+        }
+
+        PositionToolbar();
+
+        if (!_hintShown)
+        {
+            ShowHint("Esc — отмена · Ctrl+Enter — захват");
+        }
+    }
+
+    private void OnViewSizeChanged()
+    {
+        if (_finished)
+        {
+            return;
+        }
+
+        MarkupLayer.SetBounds(ViewWidth, ViewHeight);
+        Canvas.SetLeft(MarkupLayer, 0);
+        Canvas.SetTop(MarkupLayer, 0);
+        UpdateChrome();
+    }
+
+    private void ShowHint(string text)
+    {
+        _hintShown = true;
+        HintText.Text = text;
+        HintBadge.Visibility = Visibility.Visible;
+        UpdateHintPosition();
+        _hintTimer.Stop();
+        _hintTimer.Start();
+    }
+
+    private void WireToolbar()
+    {
+        Toolbar.CaptureRequested += (_, action) => Finish(action);
+        Toolbar.ModeChanged += (_, mode) => ApplyMode(mode);
+        Toolbar.ToolChanged += (_, tool) =>
+        {
+            MarkupLayer.SetTool(tool);
+            UpdateMarkupHistory();
+        };
+        Toolbar.ShapeChanged += (_, shape) => MarkupLayer.SetShape(shape, activateTool: false);
+        Toolbar.UndoRequested += (_, _) => MarkupLayer.Undo();
+        Toolbar.RedoRequested += (_, _) => MarkupLayer.Redo();
+        Toolbar.ClearRequested += (_, _) => MarkupLayer.Clear();
+        MarkupLayer.HistoryChanged += (_, _) => UpdateMarkupHistory();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            ApplyWindowBounds();
+
+            var width = ViewWidth;
+            var height = ViewHeight;
+            RootGrid.Measure(new Size(width, height));
+            RootGrid.Arrange(new Rect(0, 0, width, height));
+            RootGrid.UpdateLayout();
+
+            MarkupLayer.SetBounds(width, height);
+            Canvas.SetLeft(MarkupLayer, 0);
+            Canvas.SetTop(MarkupLayer, 0);
+
+            Toolbar.SetMode(_mode);
+            Toolbar.SetTool(QuickMarkupTool.None);
+            Toolbar.SetMarkupEnabled(true);
+            Toolbar.SetCompactMode(width < 720);
+            UpdateMarkupHistory();
+
+            InitializeSelection();
+            UpdateChrome();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Не удалось инициализировать оверлей выбора области.", ex);
+            Opacity = 1;
+            Cancel();
+            return;
+        }
+
+        Opacity = 1;
+    }
+
+    private void InitializeSelection()
+    {
+        _selectionRect = new Rect(0, 0, ViewWidth, ViewHeight);
+        _windowUnderCursor = null;
+
+        var cursor = GetCursorPosition();
+        if (!Monitor.Bounds.Contains(cursor.X, cursor.Y))
+        {
+            return;
+        }
+
+        var window = WindowEnumerator.GetWindowAt(cursor.X, cursor.Y);
+        if (window is null || !window.CanBeCaptured || window.IsShellWindow)
+        {
+            return;
+        }
+
+        var local = ToLocalRect(window.Bounds);
+        if (local.IsEmpty)
+        {
+            return;
+        }
+
+        _selectionRect = local;
+        _windowUnderCursor = window;
+    }
+
+    private void ApplyMode(SelectionMode mode)
+    {
+        if (_mode == mode)
+        {
+            Toolbar.SetMode(mode);
+            return;
+        }
+
+        _mode = mode;
+        MarkupLayer.Clear();
+        Toolbar.SetMode(mode);
+
+        _markupEnabled = mode == SelectionMode.Rectangle;
+        Toolbar.SetMarkupEnabled(_markupEnabled);
+
+        if (!_markupEnabled)
+        {
+            MarkupLayer.SetTool(QuickMarkupTool.None);
+            Toolbar.SetTool(QuickMarkupTool.None);
+        }
+
+        _freeformPoints.Clear();
+        _freeformClosed = false;
+        _drag = DragKind.None;
+        WindowHighlight.Visibility = Visibility.Collapsed;
+
+        switch (mode)
+        {
+            case SelectionMode.Freeform:
+                _selectionRect = Rect.Empty;
+                        _windowUnderCursor = null;
+                break;
+
+            case SelectionMode.FullScreen:
+                _selectionRect = new Rect(0, 0, ViewWidth, ViewHeight);
+                        break;
+
+            case SelectionMode.Window:
+                EnsureWindowUnderCursor(force: true);
+                break;
+
+            default:
+                if (_selectionRect.IsEmpty)
+                {
+                    _selectionRect = new Rect(0, 0, ViewWidth, ViewHeight);
+                }
+
+                break;
+        }
+
+        UpdateChrome();
+    }
+
+    private void ApplyWindowBounds()
+    {
+        var handle = new WindowInteropHelper(this).Handle;
+        if (handle == IntPtr.Zero)
+        {
+            return;
+        }
+
+        var style = GetWindowLongPtr(handle, GwlStyle).ToInt64();
+        style &= ~(WsCaption | WsThickFrame | WsBorder | WsDlgFrame);
+        SetWindowLongPtr(handle, GwlStyle, new IntPtr(style));
+
+        var exStyle = GetWindowLongPtr(handle, GwlExStyle).ToInt64();
+        SetWindowLongPtr(handle, GwlExStyle, new IntPtr(exStyle | WsExToolWindow));
+
+        var policy = DwmNcrpDisabled;
+        try
+        {
+            DwmSetWindowAttribute(handle, DwmwaNcRenderingPolicy, ref policy, sizeof(int));
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException)
+        {
+            // На старых сборках DWM-атрибут недоступен — рамка всё равно уже убрана стилями.
+        }
+
+        SetWindowPos(
+            handle,
+            HwndTopmost,
+            Monitor.Bounds.X,
+            Monitor.Bounds.Y,
+            Monitor.Bounds.Width,
+            Monitor.Bounds.Height,
+            SwpShowWindow | SwpNoActivate | SwpFrameChanged);
+    }
+
+    protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseLeftButtonDown(e);
+
+        if (_finished)
+        {
+            return;
+        }
+
+        var point = e.GetPosition(RootGrid);
+
+        // Проверка по источнику события, а не по IsMouseOver: панель могла появиться
+        // под неподвижным курсором, и IsMouseOver ещё не успел обновиться.
+        var wasOverToolbar = Toolbar.Visibility == Visibility.Visible && IsInsideToolbar(e.OriginalSource);
+
+        Focus();
+        RaiseActivated();
+
+        if (wasOverToolbar)
+        {
+            return;
+        }
+
+        if (Toolbar.IsFlyoutOpen)
+        {
+            Toolbar.CloseFlyouts();
+        }
+
+        _dragStart = point;
+        _selectionBeforeDrag = _selectionRect;
+        _dragged = false;
+
+        if (TryBeginMarkup(point))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        switch (_mode)
+        {
+            case SelectionMode.Window:
+                BeginWindowCapture(point);
+                break;
+
+            case SelectionMode.Freeform:
+                BeginFreeform(point);
+                break;
+
+            case SelectionMode.FullScreen:
+                break;
+
+            default:
+                BeginRectangle(point);
+                break;
+        }
+
+        e.Handled = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+
+        if (_finished)
+        {
+            return;
+        }
+
+        var point = e.GetPosition(RootGrid);
+
+        if (_drag != DragKind.None && e.LeftButton != MouseButtonState.Pressed)
+        {
+            AbortDrag();
+            return;
+        }
+
+        switch (_drag)
+        {
+            case DragKind.Markup:
+                MarkupLayer.Update(point);
+                return;
+
+            case DragKind.New:
+                _selectionRect = ClampToView(NormalizeRect(_dragStart, point));
+                _dragged = true;
+                UpdateChrome();
+                return;
+
+            case DragKind.Move:
+                if (!_dragged && (point - _dragStart).Length < 3)
+                {
+                    return;
+                }
+
+                _dragged = true;
+                _selectionRect = MoveRect(_selectionBeforeDrag, point - _dragStart);
+                UpdateChrome();
+                return;
+
+            case DragKind.Resize:
+                _selectionRect = ResizeRect(_selectionBeforeDrag, _activeHandle, point);
+                _dragged = true;
+                UpdateChrome();
+                return;
+
+            case DragKind.Freeform:
+                AppendFreeformPoint(point);
+                UpdateChrome();
+                return;
+        }
+
+        if (_mode == SelectionMode.Window && !IsInsideToolbar(e.OriginalSource))
+        {
+            EnsureWindowUnderCursor(force: false);
+        }
+
+        UpdateCursor(point);
+    }
+
+    protected override void OnLostMouseCapture(MouseEventArgs e)
+    {
+        base.OnLostMouseCapture(e);
+
+        if (_finished)
+        {
+            _drag = DragKind.None;
+            return;
+        }
+
+        if (_drag != DragKind.None)
+        {
+            AbortDrag();
+        }
+    }
+
+    /// <summary>
+    /// Прерывает текущий жест без завершения захвата: отпускание кнопки вне окна,
+    /// потеря захвата мыши, смена фокуса. Выделение остаётся в последнем корректном виде.
+    /// </summary>
+    private void AbortDrag()
+    {
+        if (_drag == DragKind.Markup)
+        {
+            MarkupLayer.Cancel();
+            UpdateMarkupHistory();
+        }
+        else if (_drag == DragKind.Freeform)
+        {
+            _freeformPoints.Clear();
+            _freeformClosed = false;
+            _selectionRect = Rect.Empty;
+        }
+        else if (_drag == DragKind.New)
+        {
+            var physical = ToPhysicalRect(_selectionRect);
+            if (physical.Width < MinPhysicalSize || physical.Height < MinPhysicalSize)
+            {
+                _selectionRect = _selectionBeforeDrag.IsEmpty
+                    ? new Rect(0, 0, ViewWidth, ViewHeight)
+                    : _selectionBeforeDrag;
+            }
+        }
+
+        _drag = DragKind.None;
+        _activeHandle = SelectionHandle.None;
+        _dragged = false;
+        UpdateChrome();
+    }
+
+    protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseLeftButtonUp(e);
+
+        if (_finished)
+        {
+            return;
+        }
+
+        var point = e.GetPosition(RootGrid);
+
+        switch (_drag)
+        {
+            case DragKind.Markup:
+                MarkupLayer.End();
+                _drag = DragKind.None;
+                ReleaseMouseCapture();
+                UpdateMarkupHistory();
+                e.Handled = true;
+                return;
+
+            case DragKind.Freeform:
+                EndFreeform(point);
+                return;
+
+            case DragKind.New:
+                _drag = DragKind.None;
+                ReleaseMouseCapture();
+                FinishNewSelection();
+                e.Handled = true;
+                return;
+
+            case DragKind.Move:
+                _drag = DragKind.None;
+                ReleaseMouseCapture();
+
+                if (!_dragged)
+                {
+                    Finish(CaptureAction.Capture);
+                }
+
+                e.Handled = true;
+                return;
+
+            case DragKind.Resize:
+                _drag = DragKind.None;
+                ReleaseMouseCapture();
+                e.Handled = true;
+                return;
+        }
+    }
+
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+
+        if (_finished)
+        {
+            return;
+        }
+
+        var control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
+        var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+
+        if (e.Key == Key.Escape)
+        {
+            if (Toolbar.IsFlyoutOpen)
+            {
+                Toolbar.CloseFlyouts();
+            }
+            else
+            {
+                Cancel();
+            }
+
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Enter)
+        {
+            Finish(CaptureAction.Capture);
+            e.Handled = true;
+            return;
+        }
+
+        if (control && e.Key == Key.S)
+        {
+            Finish(CaptureAction.SaveAs);
+            e.Handled = true;
+            return;
+        }
+
+        if (control && e.Key == Key.C)
+        {
+            Finish(CaptureAction.CopyOnly);
+            e.Handled = true;
+            return;
+        }
+
+        if (control && e.Key == Key.E)
+        {
+            ToggleMarkup();
+            e.Handled = true;
+            return;
+        }
+
+        if (control && e.Key == Key.Z)
+        {
+            MarkupLayer.Undo();
+            e.Handled = true;
+            return;
+        }
+
+        if (control && e.Key == Key.Y)
+        {
+            MarkupLayer.Redo();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down)
+        {
+            if (NudgeSelection(e.Key, shift ? 10 : 1))
+            {
+                e.Handled = true;
+            }
+        }
+    }
+
+    protected override void OnPreviewMouseRightButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnPreviewMouseRightButtonDown(e);
+
+        if (Toolbar.IsFlyoutOpen)
+        {
+            Toolbar.CloseFlyouts();
+        }
+        else
+        {
+            Cancel();
+        }
+
+        e.Handled = true;
+    }
+
+    protected override void OnMouseEnter(MouseEventArgs e)
+    {
+        base.OnMouseEnter(e);
+        RaiseActivated();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _hintTimer.Stop();
+
+        if (!_finished)
+        {
+            _finished = true;
+            Cancelled?.Invoke(this, EventArgs.Empty);
+        }
+
+        base.OnClosed(e);
+    }
+
+    internal void ApplyTestSelection(PixelRect physicalRect)
+    {
+        _mode = SelectionMode.Rectangle;
+        _selectionRect = ToLocalRect(physicalRect);
+        _markupEnabled = true;
+
+        Toolbar.SetMode(_mode);
+        Toolbar.SetMarkupEnabled(true);
+        Toolbar.SetTool(QuickMarkupTool.None);
+        Toolbar.SetActive(true);
+
+        PrepareForRender();
+    }
+
+    internal void ApplyTestFreeform(PixelRect physicalBounds, IReadOnlyList<PixelPoint> physicalPolygon)
+    {
+        ArgumentNullException.ThrowIfNull(physicalPolygon);
+
+        _mode = SelectionMode.Freeform;
+        _markupEnabled = false;
+        _selectionRect = ToLocalRect(physicalBounds);
+        _freeformPoints.Clear();
+        _freeformClosed = true;
+
+        foreach (var point in physicalPolygon)
+        {
+            _freeformPoints.Add(new Point(
+                (point.X - Monitor.Bounds.X) / PixelScaleX,
+                (point.Y - Monitor.Bounds.Y) / PixelScaleY));
+        }
+
+        Toolbar.SetMode(_mode);
+        Toolbar.SetMarkupEnabled(false);
+        Toolbar.SetTool(QuickMarkupTool.None);
+        MarkupLayer.SetTool(QuickMarkupTool.None);
+        Toolbar.SetActive(true);
+
+        PrepareForRender();
+    }
+
+    internal void ApplyTestMarkup()
+    {
+        MarkupLayer.SetTool(QuickMarkupTool.Pen);
+        MarkupLayer.AddSampleForTest();
+        UpdateMarkupHistory();
+    }
+
+    internal CapturedImage? RenderTestMarkup() =>
+        MarkupLayer.RenderMarkup(Monitor, ToPhysicalRect(GetFreeformAwareSelection()));
+
+    internal CapturedImage? RenderMarkupForTest(PixelRect region, bool addSample)
+    {
+        if (addSample)
+        {
+            MarkupLayer.AddSampleForTest();
+        }
+
+        return MarkupLayer.RenderMarkup(Monitor, region);
+    }
+
+    internal void ApplyTestFlyout()
+    {
+        Toolbar.OpenCaptureMenuForTest();
+        UpdateChrome();
+        UpdateLayout();
+    }
+
+    internal RegionSelectionResult? BuildResultForTest(CaptureAction action) =>
+        TryBuildResult(action, out var result) ? result : null;
+
+    internal void ApplyTestHint(bool visible)
+    {
+        HintBadge.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
+        if (visible)
+        {
+            UpdateHintPosition();
+        }
+    }
+
+    private void PrepareForRender()
+    {
+        MarkupLayer.SetBounds(ViewWidth, ViewHeight);
+        Canvas.SetLeft(MarkupLayer, 0);
+        Canvas.SetTop(MarkupLayer, 0);
+        MarkupLayer.SetClip(_selectionRect);
+        MarkupLayer.Visibility = _markupEnabled ? Visibility.Visible : Visibility.Collapsed;
+
+        UpdateChrome();
+        UpdateLayout();
+    }
+
+    private void BeginWindowCapture(Point point)
+    {
+        EnsureWindowUnderCursor(force: true, point);
+
+        if (_windowUnderCursor is { CanBeCaptured: true })
+        {
+            Finish(CaptureAction.Capture);
+            return;
+        }
+
+        _drag = DragKind.None;
+    }
+
+    private void BeginFreeform(Point point)
+    {
+        _drag = DragKind.Freeform;
+        _freeformPoints.Clear();
+        _freeformClosed = false;
+        _selectionRect = Rect.Empty;
+        MarkupLayer.Clear();
+        AppendFreeformPoint(point);
+        CaptureMouse();
+        UpdateChrome();
+    }
+
+    private void AppendFreeformPoint(Point point)
+    {
+        var clamped = ClampPoint(point);
+
+        if (_freeformPoints.Count > 0)
+        {
+            var last = _freeformPoints[^1];
+            if (Math.Abs(last.X - clamped.X) < 1.5 && Math.Abs(last.Y - clamped.Y) < 1.5)
+            {
+                return;
+            }
+        }
+
+        _freeformPoints.Add(clamped);
+    }
+
+    private void EndFreeform(Point point)
+    {
+        _drag = DragKind.None;
+        ReleaseMouseCapture();
+        AppendFreeformPoint(point);
+
+        var bounds = BoundsOf(_freeformPoints);
+        var physical = ToPhysicalRect(bounds);
+
+        if (_freeformPoints.Count < 3 || physical.Width < MinPhysicalSize || physical.Height < MinPhysicalSize)
+        {
+            _freeformPoints.Clear();
+            _freeformClosed = false;
+            _selectionRect = Rect.Empty;
+            UpdateChrome();
+            ShowHint("Нарисуйте замкнутую область");
+            return;
+        }
+
+        _selectionRect = bounds;
+        _freeformClosed = true;
+        UpdateChrome();
+    }
+
+    private void BeginRectangle(Point point)
+    {
+        var handle = HitTestHandle(point);
+
+        if (handle is not SelectionHandle.None and not SelectionHandle.Move)
+        {
+            _drag = DragKind.Resize;
+            _activeHandle = handle;
+            CaptureMouse();
+            return;
+        }
+
+        if (handle == SelectionHandle.Move && !_selectionRect.IsEmpty)
+        {
+            _drag = DragKind.Move;
+            CaptureMouse();
+            return;
+        }
+
+        _drag = DragKind.New;
+        MarkupLayer.Clear();
+        _selectionRect = new Rect(point, point);
+        CaptureMouse();
+        UpdateChrome();
+    }
+
+    private void FinishNewSelection()
+    {
+        var physical = ToPhysicalRect(_selectionRect);
+
+        if (physical.Width < MinPhysicalSize || physical.Height < MinPhysicalSize)
+        {
+            _selectionRect = _selectionBeforeDrag.IsEmpty
+                ? new Rect(0, 0, ViewWidth, ViewHeight)
+                : _selectionBeforeDrag;
+
+            UpdateChrome();
+            return;
+        }
+
+        UpdateChrome();
+    }
+
+    private bool TryBeginMarkup(Point point)
+    {
+        if (!_markupEnabled || _mode != SelectionMode.Rectangle || MarkupLayer.Tool == QuickMarkupTool.None)
+        {
+            return false;
+        }
+
+        if (_selectionRect.IsEmpty || !_selectionRect.Contains(point))
+        {
+            return false;
+        }
+
+        _drag = DragKind.Markup;
+        MarkupLayer.Begin(point);
+        CaptureMouse();
+        return true;
+    }
+
+    private void ToggleMarkup()
+    {
+        if (_mode != SelectionMode.Rectangle)
+        {
+            ShowHint("Быстрая разметка доступна только для прямоугольника");
+            return;
+        }
+
+        _markupEnabled = !_markupEnabled;
+
+        if (!_markupEnabled)
+        {
+            MarkupLayer.Cancel();
+            MarkupLayer.SetTool(QuickMarkupTool.None);
+            Toolbar.SetTool(QuickMarkupTool.None);
+        }
+        else
+        {
+            MarkupLayer.SetTool(QuickMarkupTool.Pen);
+            Toolbar.SetTool(QuickMarkupTool.Pen);
+        }
+
+        Toolbar.SetMarkupEnabled(_markupEnabled);
+        UpdateChrome();
+    }
+
+    private bool NudgeSelection(Key key, double amount)
+    {
+        if (_mode != SelectionMode.Rectangle || _selectionRect.IsEmpty)
+        {
+            return false;
+        }
+
+        var (dx, dy) = key switch
+        {
+            Key.Left => (-amount, 0.0),
+            Key.Right => (amount, 0.0),
+            Key.Up => (0.0, -amount),
+            Key.Down => (0.0, amount),
+            _ => (0.0, 0.0),
+        };
+
+        _selectionRect = MoveRect(_selectionRect, new Vector(dx, dy));
+        UpdateChrome();
+        return true;
+    }
+
+    private void EnsureWindowUnderCursor(bool force, Point? dipPoint = null)
+    {
+        var now = DateTime.UtcNow;
+        if (!force && (now - _lastWindowQueryUtc).TotalMilliseconds < WindowQueryIntervalMs)
+        {
+            return;
+        }
+
+        _lastWindowQueryUtc = now;
+
+        int physicalX;
+        int physicalY;
+
+        if (dipPoint is { } point)
+        {
+            (physicalX, physicalY) = ToPhysicalPoint(point);
+        }
+        else
+        {
+            var cursor = GetCursorPosition();
+            physicalX = cursor.X;
+            physicalY = cursor.Y;
+        }
+
+        var window = WindowEnumerator.GetWindowAt(physicalX, physicalY);
+
+        if (window is null || !window.CanBeCaptured || window.IsShellWindow)
+        {
+            if (_mode == SelectionMode.Window)
+            {
+                _windowUnderCursor = null;
+                WindowHighlight.Visibility = Visibility.Collapsed;
+            }
+
+            return;
+        }
+
+        _windowUnderCursor = window;
+
+        if (_mode != SelectionMode.Window)
+        {
+            return;
+        }
+
+        var local = ToLocalRect(window.Bounds);
+        if (local.IsEmpty)
+        {
+            _windowUnderCursor = null;
+            WindowHighlight.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _selectionRect = local;
+
+        Canvas.SetLeft(WindowHighlight, local.X);
+        Canvas.SetTop(WindowHighlight, local.Y);
+        WindowHighlight.Width = local.Width;
+        WindowHighlight.Height = local.Height;
+        WindowHighlight.Visibility = Visibility.Visible;
+
+        UpdateChrome();
+    }
+
+    private void UpdateChrome()
+    {
+        var viewWidth = ViewWidth;
+        var viewHeight = ViewHeight;
+
+        if (viewWidth <= 0 || viewHeight <= 0)
+        {
+            return;
+        }
+
+        var full = new RectangleGeometry(new Rect(0, 0, viewWidth, viewHeight));
+        var hole = BuildSelectionGeometry();
+
+        DimPath.Data = hole is null
+            ? full
+            : new CombinedGeometry(GeometryCombineMode.Exclude, full, hole);
+
+        var showOutline = hole is not null && _mode is SelectionMode.Rectangle or SelectionMode.Freeform;
+        SelectionOutline.Data = hole;
+        SelectionOutline.Visibility = showOutline ? Visibility.Visible : Visibility.Collapsed;
+
+        var showHandles = _mode == SelectionMode.Rectangle && !_selectionRect.IsEmpty;
+        UpdateHandleVisibility(showHandles);
+
+        if (showHandles)
+        {
+            PositionHandles(_selectionRect);
+        }
+
+        MarkupLayer.Visibility = _markupEnabled && _mode == SelectionMode.Rectangle
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+        MarkupLayer.SetClip(_selectionRect);
+
+        UpdateSizeBadge();
+        UpdateHintPosition();
+        PositionToolbar();
+        Toolbar.SetCaptureEnabled(CanCapture());
+    }
+
+    private bool CanCapture()
+    {
+        if (_mode == SelectionMode.Window)
+        {
+            return _windowUnderCursor is { CanBeCaptured: true };
+        }
+
+        if (_mode == SelectionMode.Freeform)
+        {
+            if (!_freeformClosed || _freeformPoints.Count < 3)
+            {
+                return false;
+            }
+
+            var freeform = ToPhysicalRect(BoundsOf(_freeformPoints));
+            return freeform.Width >= MinPhysicalSize && freeform.Height >= MinPhysicalSize;
+        }
+
+        if (_mode == SelectionMode.FullScreen)
+        {
+            return true;
+        }
+
+        var rect = ToPhysicalRect(_selectionRect);
+        return rect.Width >= MinPhysicalSize && rect.Height >= MinPhysicalSize;
+    }
+
+    private Geometry? BuildSelectionGeometry()
+    {
+        if (_mode == SelectionMode.Freeform)
+        {
+            if (_freeformPoints.Count < 2)
+            {
+                return null;
+            }
+
+            var figure = new PathFigure
+            {
+                StartPoint = _freeformPoints[0],
+                IsClosed = _freeformClosed,
+                IsFilled = _freeformPoints.Count >= 3,
+            };
+
+            for (var index = 1; index < _freeformPoints.Count; index++)
+            {
+                figure.Segments.Add(new LineSegment(_freeformPoints[index], true));
+            }
+
+            var geometry = new PathGeometry();
+            geometry.Figures.Add(figure);
+            geometry.Freeze();
+            return geometry;
+        }
+
+        if (_selectionRect.IsEmpty || _selectionRect.Width <= 0 || _selectionRect.Height <= 0)
+        {
+            return null;
+        }
+
+        return new RectangleGeometry(_selectionRect);
+    }
+
+    private void UpdateHandleVisibility(bool visible)
+    {
+        var visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        CornerTopLeft.Visibility = visibility;
+        CornerTopRight.Visibility = visibility;
+        CornerBottomLeft.Visibility = visibility;
+        CornerBottomRight.Visibility = visibility;
+        EdgeLeft.Visibility = visibility;
+        EdgeTop.Visibility = visibility;
+        EdgeRight.Visibility = visibility;
+        EdgeBottom.Visibility = visibility;
+    }
+
+    private void PositionHandles(Rect rect)
+    {
+        Place(CornerTopLeft, rect.Left, rect.Top);
+        Place(CornerTopRight, rect.Right, rect.Top);
+        Place(CornerBottomLeft, rect.Left, rect.Bottom);
+        Place(CornerBottomRight, rect.Right, rect.Bottom);
+
+        Place(EdgeLeft, rect.Left, rect.Top + rect.Height / 2);
+        Place(EdgeTop, rect.Left + rect.Width / 2, rect.Top);
+        Place(EdgeRight, rect.Right, rect.Top + rect.Height / 2);
+        Place(EdgeBottom, rect.Left + rect.Width / 2, rect.Bottom);
+    }
+
+    private static void Place(FrameworkElement element, double x, double y)
+    {
+        Canvas.SetLeft(element, x - element.Width / 2);
+        Canvas.SetTop(element, y - element.Height / 2);
+    }
+
+    private void UpdateSizeBadge()
+    {
+        var rect = GetFreeformAwareSelection();
+        if (rect.IsEmpty || rect.Width < 1 || rect.Height < 1)
+        {
+            SizeBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var physical = ToPhysicalRect(rect);
+        if (physical.IsEmpty)
+        {
+            SizeBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        SizeText.Text = $"{physical.Width} × {physical.Height} px";
+        SizeBadge.Visibility = Visibility.Visible;
+        SizeBadge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+
+        var badgeWidth = SizeBadge.DesiredSize.Width;
+        var badgeHeight = SizeBadge.DesiredSize.Height;
+        double left;
+        double top;
+
+        if (_mode == SelectionMode.Freeform && _freeformPoints.Count > 0)
+        {
+            // В произвольной форме угол bounding box часто лежит вне контура:
+            // ставим плашку в центроид вершин.
+            var sumX = 0.0;
+            var sumY = 0.0;
+
+            foreach (var point in _freeformPoints)
+            {
+                sumX += point.X;
+                sumY += point.Y;
+            }
+
+            left = sumX / _freeformPoints.Count - badgeWidth / 2;
+            top = sumY / _freeformPoints.Count - badgeHeight / 2;
+        }
+        else
+        {
+            left = rect.Left + 6;
+            top = rect.Top + 6;
+
+            if (top + badgeHeight > ViewHeight)
+            {
+                top = rect.Bottom - badgeHeight - 6;
+            }
+        }
+
+        left = Math.Clamp(left, 0, Math.Max(0, ViewWidth - badgeWidth));
+        top = Math.Clamp(top, 0, Math.Max(0, ViewHeight - badgeHeight));
+
+        Canvas.SetLeft(SizeBadge, left);
+        Canvas.SetTop(SizeBadge, top);
+    }
+
+    private void UpdateHintPosition()
+    {
+        HintBadge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var width = HintBadge.DesiredSize.Width;
+        var left = Math.Max(8, (ViewWidth - width) / 2);
+        Canvas.SetLeft(HintBadge, left);
+        Canvas.SetTop(HintBadge, 24);
+    }
+
+    private void PositionToolbar()
+    {
+        if (Toolbar.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        Toolbar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var size = Toolbar.DesiredSize;
+        var viewWidth = ViewWidth;
+        var viewHeight = ViewHeight;
+
+        double left;
+        double selectionTop;
+        double selectionBottom;
+
+        if (!_selectionRect.IsEmpty)
+        {
+            left = _selectionRect.Left;
+            selectionTop = _selectionRect.Top;
+            selectionBottom = _selectionRect.Bottom;
+        }
+        else
+        {
+            left = (viewWidth - size.Width) / 2;
+            selectionTop = viewHeight;
+            selectionBottom = viewHeight - 24;
+        }
+
+        left = Math.Clamp(left, ToolbarGap, Math.Max(ToolbarGap, viewWidth - size.Width - ToolbarGap));
+
+        var below = selectionBottom + ToolbarGap;
+        double top;
+        var flyoutBelow = false;
+
+        if (below + size.Height <= viewHeight - ToolbarGap)
+        {
+            top = below;
+        }
+        else if (selectionTop - size.Height - ToolbarGap >= ToolbarGap)
+        {
+            top = selectionTop - size.Height - ToolbarGap;
+            flyoutBelow = true;
+        }
+        else
+        {
+            top = Math.Max(ToolbarGap, viewHeight - size.Height - ToolbarGap);
+            flyoutBelow = true;
+        }
+
+        Toolbar.FlyoutOpensBelow = flyoutBelow;
+        Canvas.SetLeft(Toolbar, left);
+        Canvas.SetTop(Toolbar, top);
+    }
+
+    private bool IsInsideToolbar(object? source)
+    {
+        var current = source as DependencyObject;
+
+        while (current is not null)
+        {
+            if (ReferenceEquals(current, Toolbar))
+            {
+                return true;
+            }
+
+            current = current is Visual
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
+    private void UpdateCursor(Point point)
+    {
+        if (_mode != SelectionMode.Rectangle
+            || (MarkupLayer.Tool != QuickMarkupTool.None && _selectionRect.Contains(point)))
+        {
+            Cursor = Cursors.Cross;
+            return;
+        }
+
+        var handle = HitTestHandle(point);
+        Cursor = handle switch
+        {
+            SelectionHandle.Move => Cursors.SizeAll,
+            SelectionHandle.Left or SelectionHandle.Right => Cursors.SizeWE,
+            SelectionHandle.Top or SelectionHandle.Bottom => Cursors.SizeNS,
+            SelectionHandle.TopLeft or SelectionHandle.BottomRight => Cursors.SizeNWSE,
+            SelectionHandle.TopRight or SelectionHandle.BottomLeft => Cursors.SizeNESW,
+            _ => Cursors.Cross,
+        };
+    }
+
+    private SelectionHandle HitTestHandle(Point point)
+    {
+        if (_selectionRect.IsEmpty)
+        {
+            return SelectionHandle.None;
+        }
+
+        var rect = _selectionRect;
+        var nearLeft = Math.Abs(point.X - rect.Left) <= HandleTolerance;
+        var nearRight = Math.Abs(point.X - rect.Right) <= HandleTolerance;
+        var nearTop = Math.Abs(point.Y - rect.Top) <= HandleTolerance;
+        var nearBottom = Math.Abs(point.Y - rect.Bottom) <= HandleTolerance;
+        var insideX = point.X >= rect.Left - HandleTolerance && point.X <= rect.Right + HandleTolerance;
+        var insideY = point.Y >= rect.Top - HandleTolerance && point.Y <= rect.Bottom + HandleTolerance;
+
+        if (nearLeft && nearTop)
+        {
+            return SelectionHandle.TopLeft;
+        }
+
+        if (nearRight && nearTop)
+        {
+            return SelectionHandle.TopRight;
+        }
+
+        if (nearLeft && nearBottom)
+        {
+            return SelectionHandle.BottomLeft;
+        }
+
+        if (nearRight && nearBottom)
+        {
+            return SelectionHandle.BottomRight;
+        }
+
+        if (nearLeft && insideY)
+        {
+            return SelectionHandle.Left;
+        }
+
+        if (nearRight && insideY)
+        {
+            return SelectionHandle.Right;
+        }
+
+        if (nearTop && insideX)
+        {
+            return SelectionHandle.Top;
+        }
+
+        if (nearBottom && insideX)
+        {
+            return SelectionHandle.Bottom;
+        }
+
+        return rect.Contains(point) ? SelectionHandle.Move : SelectionHandle.None;
+    }
+
+    private Rect ResizeRect(Rect rect, SelectionHandle handle, Point point)
+    {
+        var left = rect.Left;
+        var top = rect.Top;
+        var right = rect.Right;
+        var bottom = rect.Bottom;
+
+        if (handle is SelectionHandle.Left or SelectionHandle.TopLeft or SelectionHandle.BottomLeft)
+        {
+            left = point.X;
+        }
+
+        if (handle is SelectionHandle.Right or SelectionHandle.TopRight or SelectionHandle.BottomRight)
+        {
+            right = point.X;
+        }
+
+        if (handle is SelectionHandle.Top or SelectionHandle.TopLeft or SelectionHandle.TopRight)
+        {
+            top = point.Y;
+        }
+
+        if (handle is SelectionHandle.Bottom or SelectionHandle.BottomLeft or SelectionHandle.BottomRight)
+        {
+            bottom = point.Y;
+        }
+
+        left = Math.Clamp(left, 0, ViewWidth);
+        right = Math.Clamp(right, 0, ViewWidth);
+        top = Math.Clamp(top, 0, ViewHeight);
+        bottom = Math.Clamp(bottom, 0, ViewHeight);
+
+        return NormalizeRect(new Point(left, top), new Point(right, bottom));
+    }
+
+    private Rect MoveRect(Rect rect, Vector delta)
+    {
+        var x = Math.Clamp(rect.X + delta.X, 0, Math.Max(0, ViewWidth - rect.Width));
+        var y = Math.Clamp(rect.Y + delta.Y, 0, Math.Max(0, ViewHeight - rect.Height));
+        return new Rect(x, y, rect.Width, rect.Height);
+    }
+
+    private Rect GetFreeformAwareSelection()
+    {
+        if (_mode == SelectionMode.Freeform && _freeformPoints.Count >= 3)
+        {
+            return BoundsOf(_freeformPoints);
+        }
+
+        return _selectionRect;
+    }
+
+    private void Finish(CaptureAction action)
+    {
+        if (_finished)
+        {
+            return;
+        }
+
+        if (!TryBuildResult(action, out var result))
+        {
+            ShowHint(_mode switch
+            {
+                SelectionMode.Window => "Под курсором нет окна для захвата",
+                SelectionMode.Freeform => "Нарисуйте замкнутую область",
+                _ => "Выделение слишком мало",
+            });
+            return;
+        }
+
+        _finished = true;
+        ReleaseMouseCapture();
+        Completed?.Invoke(this, result);
+    }
+
+    private bool TryBuildResult(CaptureAction action, out RegionSelectionResult result)
+    {
+        result = null!;
+
+        if (_mode == SelectionMode.Window)
+        {
+            var window = _windowUnderCursor;
+            if (window is null || !window.CanBeCaptured)
+            {
+                return false;
+            }
+
+            result = new RegionSelectionResult(
+                Monitor,
+                window.Bounds,
+                true,
+                window.Handle,
+                action);
+            return true;
+        }
+
+        IReadOnlyList<PixelPoint>? polygon = null;
+        PixelRect region;
+
+        if (_mode == SelectionMode.Freeform)
+        {
+            if (!_freeformClosed || _freeformPoints.Count < 3)
+            {
+                return false;
+            }
+
+            var bounds = BoundsOf(_freeformPoints);
+            region = ToPhysicalRect(bounds);
+
+            if (region.Width < MinPhysicalSize || region.Height < MinPhysicalSize)
+            {
+                return false;
+            }
+
+            polygon = BuildLocalPolygon(_freeformPoints, region);
+        }
+        else if (_mode == SelectionMode.FullScreen)
+        {
+            region = ToPhysicalRect(new Rect(0, 0, ViewWidth, ViewHeight));
+        }
+        else
+        {
+            region = ToPhysicalRect(_selectionRect);
+        }
+
+        if (region.IsEmpty || region.Width < MinPhysicalSize || region.Height < MinPhysicalSize)
+        {
+            return false;
+        }
+
+        var markup = _markupEnabled && _mode == SelectionMode.Rectangle
+            ? MarkupLayer.RenderMarkup(Monitor, region)
+            : null;
+
+        result = new RegionSelectionResult(
+            Monitor,
+            region,
+            false,
+            default,
+            action,
+            polygon,
+            markup);
+        return true;
+    }
+
+    private IReadOnlyList<PixelPoint> BuildLocalPolygon(IReadOnlyList<Point> points, PixelRect region)
+    {
+        var polygon = new List<PixelPoint>(points.Count);
+
+        foreach (var point in points)
+        {
+            var physicalX = Monitor.Bounds.X + (int)Math.Round(point.X * PixelScaleX);
+            var physicalY = Monitor.Bounds.Y + (int)Math.Round(point.Y * PixelScaleY);
+            polygon.Add(new PixelPoint(physicalX - region.X, physicalY - region.Y));
+        }
+
+        return polygon;
+    }
+
+    private void Cancel()
+    {
+        if (_finished)
+        {
+            return;
+        }
+
+        _finished = true;
+        _hintTimer.Stop();
+        ReleaseMouseCapture();
+        Cancelled?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RaiseActivated()
+    {
+        if (_finished)
+        {
+            return;
+        }
+
+        BecameActive?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void UpdateMarkupHistory()
+    {
+        Toolbar.SetHistory(MarkupLayer.CanUndo, MarkupLayer.CanRedo, MarkupLayer.HasAnnotations);
+    }
+
+    private (int X, int Y) ToPhysicalPoint(Point dipPosition)
+    {
+        return (
+            Monitor.Bounds.X + (int)Math.Round(dipPosition.X * PixelScaleX),
+            Monitor.Bounds.Y + (int)Math.Round(dipPosition.Y * PixelScaleY));
+    }
+
+    private PixelRect ToPhysicalRect(Rect dipRect)
+    {
+        if (dipRect.IsEmpty || dipRect.Width <= 0 || dipRect.Height <= 0)
+        {
+            return PixelRect.Empty;
+        }
+
+        var left = Monitor.Bounds.X + (int)Math.Round(dipRect.Left * PixelScaleX);
+        var top = Monitor.Bounds.Y + (int)Math.Round(dipRect.Top * PixelScaleY);
+        var right = Monitor.Bounds.X + (int)Math.Round(dipRect.Right * PixelScaleX);
+        var bottom = Monitor.Bounds.Y + (int)Math.Round(dipRect.Bottom * PixelScaleY);
+
+        return PixelRect.FromEdges(left, top, right, bottom).Intersect(Monitor.Bounds);
+    }
+
+    private Rect ToLocalRect(PixelRect physical)
+    {
+        if (physical.IsEmpty)
+        {
+            return Rect.Empty;
+        }
+
+        var rect = new Rect(
+            (physical.X - Monitor.Bounds.X) / PixelScaleX,
+            (physical.Y - Monitor.Bounds.Y) / PixelScaleY,
+            physical.Width / PixelScaleX,
+            physical.Height / PixelScaleY);
+
+        return Rect.Intersect(rect, new Rect(0, 0, ViewWidth, ViewHeight));
+    }
+
+    private Rect ClampToView(Rect rect) =>
+        Rect.Intersect(rect, new Rect(0, 0, ViewWidth, ViewHeight));
+
+    private Point ClampPoint(Point point) =>
+        new(Math.Clamp(point.X, 0, ViewWidth), Math.Clamp(point.Y, 0, ViewHeight));
+
+    private static Rect NormalizeRect(Point first, Point second)
+    {
+        var x = Math.Min(first.X, second.X);
+        var y = Math.Min(first.Y, second.Y);
+        return new Rect(x, y, Math.Abs(second.X - first.X), Math.Abs(second.Y - first.Y));
+    }
+
+    private static Rect BoundsOf(IReadOnlyList<Point> points)
+    {
+        if (points.Count == 0)
+        {
+            return Rect.Empty;
+        }
+
+        var left = points[0].X;
+        var top = points[0].Y;
+        var right = left;
+        var bottom = top;
+
+        foreach (var point in points)
+        {
+            left = Math.Min(left, point.X);
+            top = Math.Min(top, point.Y);
+            right = Math.Max(right, point.X);
+            bottom = Math.Max(bottom, point.Y);
+        }
+
+        return new Rect(left, top, right - left, bottom - top);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Point32
+    {
+        public int X;
+        public int Y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out Point32 point);
+
+    private static Point32 GetCursorPosition() => GetCursorPos(out var point) ? point : default;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(
+        IntPtr hwnd,
+        IntPtr insertAfter,
+        int x,
+        int y,
+        int width,
+        int height,
+        int flags);
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr GetWindowLongPtr(IntPtr hwnd, int index);
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+}
