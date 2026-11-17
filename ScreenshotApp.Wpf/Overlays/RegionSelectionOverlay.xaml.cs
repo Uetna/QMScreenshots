@@ -83,6 +83,7 @@ public partial class RegionSelectionOverlay : Window
         Resize,
         Freeform,
         Markup,
+        AnnotationEdit,
     }
 
     public MonitorInfo Monitor { get; }
@@ -342,6 +343,12 @@ public partial class RegionSelectionOverlay : Window
         _selectionBeforeDrag = _selectionRect;
         _dragged = false;
 
+        if (TryBeginAnnotationEdit(point))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (TryBeginMarkup(point))
         {
             e.Handled = true;
@@ -390,6 +397,10 @@ public partial class RegionSelectionOverlay : Window
         {
             case DragKind.Markup:
                 MarkupLayer.Update(point);
+                return;
+
+            case DragKind.AnnotationEdit:
+                MarkupLayer.UpdateEdit(point);
                 return;
 
             case DragKind.New:
@@ -456,6 +467,10 @@ public partial class RegionSelectionOverlay : Window
             MarkupLayer.Cancel();
             UpdateMarkupHistory();
         }
+        else if (_drag == DragKind.AnnotationEdit)
+        {
+            MarkupLayer.CancelEdit();
+        }
         else if (_drag == DragKind.Freeform)
         {
             _freeformPoints.Clear();
@@ -498,6 +513,13 @@ public partial class RegionSelectionOverlay : Window
                 _drag = DragKind.None;
                 ReleaseMouseCapture();
                 UpdateMarkupHistory();
+                e.Handled = true;
+                return;
+
+            case DragKind.AnnotationEdit:
+                MarkupLayer.EndEdit();
+                _drag = DragKind.None;
+                ReleaseMouseCapture();
                 e.Handled = true;
                 return;
 
@@ -762,6 +784,7 @@ public partial class RegionSelectionOverlay : Window
 
     internal void ApplyTestMarkup()
     {
+        Toolbar.SetTool(QuickMarkupTool.Rectangle);
         MarkupLayer.SetTool(QuickMarkupTool.Rectangle);
         MarkupLayer.AddSampleForTest();
         UpdateMarkupHistory();
@@ -951,6 +974,39 @@ public partial class RegionSelectionOverlay : Window
         {
             ShowHint("Выделите фрагмент мышью");
         }
+    }
+
+    private bool TryBeginAnnotationEdit(Point point)
+    {
+        if (!_markupEnabled || _mode == SelectionMode.Window)
+        {
+            return false;
+        }
+
+        if (MarkupLayer.Tool is QuickMarkupTool.None or QuickMarkupTool.Number or QuickMarkupTool.Eraser)
+        {
+            return false;
+        }
+
+        if (_selectionRect.IsEmpty || !_selectionRect.Contains(point))
+        {
+            return false;
+        }
+
+        if (_mode == SelectionMode.Rectangle
+            && HitTestHandle(point) is not SelectionHandle.None and not SelectionHandle.Move)
+        {
+            return false;
+        }
+
+        if (!MarkupLayer.TryBeginEdit(point))
+        {
+            return false;
+        }
+
+        _drag = DragKind.AnnotationEdit;
+        CaptureMouse();
+        return true;
     }
 
     private bool TryBeginMarkup(Point point)

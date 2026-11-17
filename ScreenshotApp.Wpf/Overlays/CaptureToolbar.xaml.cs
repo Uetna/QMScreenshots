@@ -34,7 +34,6 @@ public partial class CaptureToolbar : UserControl
         (Color.FromRgb(0x11, 0x11, 0x11), "Чёрный"),
     };
 
-    private static readonly double[] ThicknessOrder = { 2, 4, 8 };
 
     private bool _suppress;
     private bool _markupEnabled = true;
@@ -128,7 +127,7 @@ public partial class CaptureToolbar : UserControl
 
     public void SetThickness(double thickness)
     {
-        _thickness = Math.Clamp(thickness, 1, 20);
+        _thickness = Math.Clamp(thickness, 1, 24);
         UpdateThicknessVisual();
     }
 
@@ -240,6 +239,20 @@ public partial class CaptureToolbar : UserControl
         ModeChanged?.Invoke(this, mode);
     }
 
+    private void OnQuickToolClick(object sender, RoutedEventArgs e)
+    {
+        if (_suppress)
+        {
+            return;
+        }
+
+        var tool = ReferenceEquals(sender, ToolPenButton) ? QuickMarkupTool.Pen
+            : ReferenceEquals(sender, ToolHighlighterButton) ? QuickMarkupTool.Highlighter
+            : QuickMarkupTool.Eraser;
+
+        ApplyTool(tool);
+    }
+
     private void OnToolPickerClick(object sender, RoutedEventArgs e)
     {
         if (!_markupEnabled)
@@ -336,38 +349,63 @@ public partial class CaptureToolbar : UserControl
 
         FlyoutItems.Children.Clear();
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        foreach (var thickness in ThicknessOrder)
+        var panel = new StackPanel
         {
-            var line = new Border
+            Orientation = Orientation.Vertical,
+            Margin = new Thickness(6, 4, 6, 2),
+        };
+
+        panel.Children.Add(new TextBlock
+        {
+            Text = "Толщина",
+            Foreground = (Brush)FindResource("OvMuted"),
+            FontSize = 11,
+            Margin = new Thickness(0, 0, 0, 6),
+        });
+
+        var valueText = new TextBlock
+        {
+            Text = _thickness.ToString("0"),
+            Foreground = (Brush)FindResource("OvText"),
+            FontSize = 13,
+            Width = 28,
+            TextAlignment = TextAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0),
+        };
+
+        var slider = new Slider
+        {
+            Minimum = 1,
+            Maximum = 24,
+            Value = _thickness,
+            Width = 150,
+            IsSnapToTickEnabled = true,
+            TickFrequency = 1,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+
+        slider.ValueChanged += (_, args) =>
+        {
+            var value = (int)Math.Round(args.NewValue);
+            valueText.Text = value.ToString("0");
+
+            if (Math.Abs(_thickness - value) > 0.01)
             {
-                Width = 18,
-                Height = thickness,
-                CornerRadius = new CornerRadius(thickness / 2),
-                Background = new SolidColorBrush(_color),
-                HorizontalAlignment = HorizontalAlignment.Center,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
+                ApplyThickness(value);
+            }
+        };
 
-            var button = new ToggleButton
-            {
-                Style = (Style)FindResource("OverlayToggle"),
-                IsChecked = Math.Abs(_thickness - thickness) < 0.1,
-                ToolTip = $"{thickness:0} px",
-                Content = line,
-            };
+        var row = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        row.Children.Add(slider);
+        row.Children.Add(valueText);
 
-            var chosen = thickness;
-            button.Click += (_, _) =>
-            {
-                HideFlyout();
-                ApplyThickness(chosen);
-            };
-
-            row.Children.Add(button);
-        }
-
-        FlyoutItems.Children.Add(row);
+        panel.Children.Add(row);
+        FlyoutItems.Children.Add(panel);
         ShowFlyout(ThicknessButton);
     }
 
@@ -398,7 +436,7 @@ public partial class CaptureToolbar : UserControl
 
     private void ApplyThickness(double thickness)
     {
-        _thickness = Math.Clamp(thickness, 1, 20);
+        _thickness = Math.Clamp(thickness, 1, 24);
         UpdateThicknessVisual();
         ThicknessChanged?.Invoke(this, _thickness);
     }
@@ -459,7 +497,8 @@ public partial class CaptureToolbar : UserControl
         var size = Flyout.DesiredSize;
         var origin = anchor.TranslatePoint(new Point(0, 0), Root);
         var maxLeft = Math.Max(0, ActualWidth - size.Width);
-        var left = Math.Max(0, Math.Min(origin.X, maxLeft));
+        var left = origin.X + anchor.ActualWidth / 2 - size.Width / 2;
+        left = Math.Clamp(left, 0, maxLeft);
 
         // Отрицательный Top — норма: флайаут рисуется над панелью в координатах самой панели.
         // Направление выбирает оверлей через FlyoutOpensBelow по свободному месту на экране.
@@ -486,8 +525,14 @@ public partial class CaptureToolbar : UserControl
     private void UpdateToolButtons()
     {
         ToolPickerButton.IsEnabled = _markupEnabled;
+        ToolPenButton.IsEnabled = _markupEnabled;
+        ToolHighlighterButton.IsEnabled = _markupEnabled;
+        ToolEraserButton.IsEnabled = _markupEnabled;
         ColorButton.IsEnabled = _markupEnabled;
         ThicknessButton.IsEnabled = _markupEnabled;
+        ToolPenButton.IsChecked = _tool == QuickMarkupTool.Pen;
+        ToolHighlighterButton.IsChecked = _tool == QuickMarkupTool.Highlighter;
+        ToolEraserButton.IsChecked = _tool == QuickMarkupTool.Eraser;
         ToolIconHost.Content = CreateToolIcon(_tool);
         UpdateHistoryButtons();
     }
@@ -556,6 +601,9 @@ public partial class CaptureToolbar : UserControl
         QuickMarkupTool.Line => "IconLine",
         QuickMarkupTool.Ellipse => "IconEllipse",
         QuickMarkupTool.Arrow => "IconArrow",
+        QuickMarkupTool.Pen => "IconPen",
+        QuickMarkupTool.Highlighter => "IconHighlighter",
+        QuickMarkupTool.Eraser => "IconEraser",
         _ => "IconRectangle",
     };
 

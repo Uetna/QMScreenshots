@@ -11,4 +11,21 @@ public enum QuickMarkupTool
     Ellipse,
     Arrow,
     Number,
+    Pen,
+    Highlighter,
+    Eraser,
+}
+
+/// <summary>
+/// Тип элемента разметки (нужен для выбора и управляющих ручек).
+/// </summary>
+internal enum MarkupItemKind
+{
+    Line,
+    Rectangle,
+    Ellipse,
+    Arrow,
+    Number,
+    Pen,
+    Highlighter,
 }

@@ -10,35 +10,53 @@ namespace ScreenshotApp.Wpf.Overlays;
 
 /// <summary>
 /// Слой быстрой разметки оверлея. Координаты — DIP монитора; слой не перехватывает мышь,
-/// оверлей передаёт ему жесты через <see cref="Begin"/>/<see cref="Update"/>/<see cref="End"/>.
+/// оверлей передаёт ему жесты через <see cref="Begin"/>/<see cref="Update"/>/<see cref="End"/>
+/// и редактирование через <see cref="TryBeginEdit"/>/<see cref="UpdateEdit"/>/<see cref="EndEdit"/>.
 /// </summary>
 public partial class QuickMarkupLayer : UserControl
 {
+    private const double MinPointDistance = 1.5;
     private const double MinShapeSize = 3;
-    private const double NumberDiameter = 22;
+    private const double NumberDiameter = 27;
+    private const double NumberFontSize = 14.4;
     private const double DefaultThickness = 3;
     private const double MinThickness = 1;
-    private const double MaxThickness = 20;
+    private const double MaxThickness = 24;
+    private const double HighlighterOpacity = 0.35;
+    private const double HandleSize = 9;
+    private const double HandleHitRadius = 8;
 
     private static readonly Color DefaultColor = Color.FromRgb(0xEF, 0x44, 0x44);
+    private static readonly Brush HandleStroke = CreateFrozenBrush(Color.FromRgb(0x1A, 0x1A, 0x1A));
 
     private readonly List<MarkupItem> _items = new();
-    private readonly List<MarkupItem> _history = new();
+    private readonly List<HistoryEntry> _history = new();
 
     private int _historyIndex;
     private int _nextNumber = 1;
-    private QuickMarkupTool _tool;
+    private QuickMarkupTool _tool = QuickMarkupTool.Rectangle;
     private Color _color = DefaultColor;
     private double _thickness = DefaultThickness;
     private MarkupItem? _preview;
+    private List<Point>? _previewPoints;
     private Point _start;
     private Rect _shapeRect;
+    private bool _erasing;
+    private MarkupItem? _selected;
+    private EditMode _editMode;
+    private int _handleIndex;
+    private Point _lastEditPoint;
 
     public QuickMarkupLayer()
     {
         InitializeComponent();
+    }
 
-        _tool = QuickMarkupTool.Rectangle;
+    private enum EditMode
+    {
+        None,
+        Move,
+        Handle,
     }
 
     public event EventHandler? HistoryChanged;
@@ -55,14 +73,20 @@ public partial class QuickMarkupLayer : UserControl
 
     public bool CanRedo => _historyIndex < _history.Count;
 
-    public bool IsDrawing => _preview is not null;
+    public bool IsDrawing => _preview is not null || _erasing;
+
+    public bool HasSelection => _selected is not null;
 
     public void SetBounds(double width, double height)
     {
         Width = Math.Max(0, width);
         Height = Math.Max(0, height);
+        Root.Width = Width;
+        Root.Height = Height;
         AnnotationLayer.Width = Width;
         AnnotationLayer.Height = Height;
+        HandleLayer.Width = Width;
+        HandleLayer.Height = Height;
     }
 
     public void SetTool(QuickMarkupTool tool)
@@ -95,6 +119,7 @@ public partial class QuickMarkupLayer : UserControl
     public void Clear()
     {
         Cancel();
+        ClearSelection();
         _items.Clear();
         _history.Clear();
         _historyIndex = 0;
@@ -110,9 +135,18 @@ public partial class QuickMarkupLayer : UserControl
             return;
         }
 
-        var item = _history[_historyIndex - 1];
+        var entry = _history[_historyIndex - 1];
         _historyIndex--;
-        RemoveItem(item);
+
+        if (entry is AddEntry add)
+        {
+            RemoveItem(add.Item);
+        }
+        else if (entry is EraseEntry erase)
+        {
+            InsertItem(erase.Item, erase.Index);
+        }
+
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -123,9 +157,18 @@ public partial class QuickMarkupLayer : UserControl
             return;
         }
 
-        var item = _history[_historyIndex];
+        var entry = _history[_historyIndex];
         _historyIndex++;
-        AddItem(item);
+
+        if (entry is AddEntry add)
+        {
+            AddItem(add.Item);
+        }
+        else if (entry is EraseEntry erase)
+        {
+            RemoveItem(erase.Item);
+        }
+
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
 
@@ -152,17 +195,31 @@ public partial class QuickMarkupLayer : UserControl
             case QuickMarkupTool.Number:
                 PlaceNumber(clamped);
                 break;
+            case QuickMarkupTool.Pen:
+            case QuickMarkupTool.Highlighter:
+                BeginStroke(clamped);
+                break;
+            case QuickMarkupTool.Eraser:
+                _erasing = true;
+                EraseAt(clamped);
+                break;
         }
     }
 
     public void Update(Point point)
     {
+        var clamped = Clamp(point);
+
+        if (_erasing)
+        {
+            EraseAt(clamped);
+            return;
+        }
+
         if (_preview is null)
         {
             return;
         }
-
-        var clamped = Clamp(point);
 
         switch (_tool)
         {
@@ -176,11 +233,17 @@ public partial class QuickMarkupLayer : UserControl
             case QuickMarkupTool.Arrow:
                 UpdateArrow(clamped);
                 break;
+            case QuickMarkupTool.Pen:
+            case QuickMarkupTool.Highlighter:
+                UpdateStroke(clamped);
+                break;
         }
     }
 
     public void End()
     {
+        _erasing = false;
+
         if (_preview is null)
         {
             return;
@@ -188,25 +251,43 @@ public partial class QuickMarkupLayer : UserControl
 
         var item = _preview;
         _preview = null;
+        _previewPoints = null;
 
-        if (_tool is QuickMarkupTool.Line or QuickMarkupTool.Arrow)
+        switch (_tool)
         {
-            if (Math.Abs(_shapeRect.Width) < MinShapeSize && Math.Abs(_shapeRect.Height) < MinShapeSize)
-            {
-                AnnotationLayer.Children.Remove(item.Element);
-                return;
-            }
-        }
-        else if (_tool is QuickMarkupTool.Rectangle or QuickMarkupTool.Ellipse)
-        {
-            if (_shapeRect.Width < MinShapeSize || _shapeRect.Height < MinShapeSize)
-            {
-                AnnotationLayer.Children.Remove(item.Element);
-                return;
-            }
-        }
+            case QuickMarkupTool.Pen:
+            case QuickMarkupTool.Highlighter:
+                if (item.Element is not Polyline polyline || polyline.Points.Count < 2)
+                {
+                    AnnotationLayer.Children.Remove(item.Element);
+                    return;
+                }
 
-        Commit(item);
+                item.Bounds = Inflate(BoundsOf(polyline.Points), EffectiveThickness() / 2 + 2);
+                Commit(item);
+                return;
+
+            case QuickMarkupTool.Line:
+            case QuickMarkupTool.Arrow:
+                if (Math.Abs(_shapeRect.Width) < MinShapeSize && Math.Abs(_shapeRect.Height) < MinShapeSize)
+                {
+                    AnnotationLayer.Children.Remove(item.Element);
+                    return;
+                }
+
+                Commit(item);
+                return;
+
+            default:
+                if (_shapeRect.Width < MinShapeSize || _shapeRect.Height < MinShapeSize)
+                {
+                    AnnotationLayer.Children.Remove(item.Element);
+                    return;
+                }
+
+                Commit(item);
+                return;
+        }
     }
 
     public void Cancel()
@@ -216,6 +297,87 @@ public partial class QuickMarkupLayer : UserControl
             AnnotationLayer.Children.Remove(_preview.Element);
             _preview = null;
         }
+
+        _previewPoints = null;
+        _erasing = false;
+    }
+
+    /// <summary>
+    /// Пытается начать редактирование уже нарисованного элемента: ручка выбранного
+    /// элемента или его тело. Возвращает <c>false</c>, если точка не попала в элемент.
+    /// </summary>
+    public bool TryBeginEdit(Point point)
+    {
+        if (_selected is { } selected && IsEditable(selected))
+        {
+            var handles = GetHandlePoints(selected);
+
+            for (var index = 0; index < handles.Count; index++)
+            {
+                if (Distance(point, handles[index]) <= HandleHitRadius)
+                {
+                    _editMode = EditMode.Handle;
+                    _handleIndex = index;
+                    _lastEditPoint = point;
+                    return true;
+                }
+            }
+        }
+
+        for (var index = _items.Count - 1; index >= 0; index--)
+        {
+            var item = _items[index];
+            if (!IsEditable(item) || !item.Bounds.Contains(point))
+            {
+                continue;
+            }
+
+            SelectItem(item);
+            _editMode = EditMode.Move;
+            _lastEditPoint = point;
+            return true;
+        }
+
+        return false;
+    }
+
+    public void UpdateEdit(Point point)
+    {
+        if (_selected is null || _editMode == EditMode.None)
+        {
+            return;
+        }
+
+        var clamped = Clamp(point);
+
+        if (_editMode == EditMode.Move)
+        {
+            var delta = clamped - _lastEditPoint;
+            if (Math.Abs(delta.X) < 0.01 && Math.Abs(delta.Y) < 0.01)
+            {
+                return;
+            }
+
+            MoveItem(_selected, delta);
+            _lastEditPoint = clamped;
+        }
+        else
+        {
+            ResizeItem(_selected, _handleIndex, clamped);
+        }
+
+        UpdateItemBounds(_selected);
+        ShowHandles();
+    }
+
+    public void EndEdit()
+    {
+        _editMode = EditMode.None;
+    }
+
+    public void CancelEdit()
+    {
+        _editMode = EditMode.None;
     }
 
     /// <summary>
@@ -275,6 +437,9 @@ public partial class QuickMarkupLayer : UserControl
         var height = Math.Max(AnnotationLayer.ActualHeight, Height);
         var brush = CreateFrozenBrush(_color);
 
+        var numberPoint = new Point(width * 0.75, height * 0.35);
+        PlaceNumber(numberPoint);
+
         var rectangle = new Rectangle
         {
             Width = width * 0.32,
@@ -287,20 +452,22 @@ public partial class QuickMarkupLayer : UserControl
 
         Canvas.SetLeft(rectangle, width * 0.18);
         Canvas.SetTop(rectangle, height * 0.2);
-        var rectangleItem = new MarkupItem(
-            rectangle,
-            new Rect(width * 0.18, height * 0.2, width * 0.32, height * 0.22));
         AnnotationLayer.Children.Add(rectangle);
-        Commit(rectangleItem);
+        Commit(new MarkupItem(
+            rectangle,
+            new Rect(width * 0.18, height * 0.2, width * 0.32, height * 0.22),
+            _thickness + 2,
+            MarkupItemKind.Rectangle));
 
         var start = new Point(width * 0.25, height * 0.75);
         var end = new Point(width * 0.65, height * 0.55);
         var arrow = CreateArrow(start, end, brush, _thickness);
         AnnotationLayer.Children.Add(arrow);
-        Commit(new MarkupItem(arrow, Inflate(new Rect(start, end), _thickness + 2)));
-
-        var numberPoint = new Point(width * 0.75, height * 0.35);
-        PlaceNumber(numberPoint);
+        Commit(new MarkupItem(
+            arrow,
+            Inflate(new Rect(start, end), _thickness + 6),
+            _thickness + 6,
+            MarkupItemKind.Arrow));
     }
 
     private void BeginLine(Point point)
@@ -319,7 +486,7 @@ public partial class QuickMarkupLayer : UserControl
         };
 
         AnnotationLayer.Children.Add(line);
-        _preview = new MarkupItem(line, new Rect(point, point), _thickness + 2);
+        _preview = new MarkupItem(line, new Rect(point, point), _thickness + 2, MarkupItemKind.Line);
     }
 
     private void UpdateLine(Point point)
@@ -332,12 +499,12 @@ public partial class QuickMarkupLayer : UserControl
         line.X2 = point.X;
         line.Y2 = point.Y;
         _shapeRect = NormalizeRect(_start, point);
-        _preview = _preview with { Bounds = Inflate(_shapeRect, _preview.Padding) };
+        _preview.Bounds = Inflate(_shapeRect, _preview.Padding);
     }
 
     private void BeginBox(Point point)
     {
-        System.Windows.Shapes.Shape shape = _tool == QuickMarkupTool.Ellipse
+        Shape shape = _tool == QuickMarkupTool.Ellipse
             ? new Ellipse()
             : new Rectangle();
 
@@ -348,9 +515,10 @@ public partial class QuickMarkupLayer : UserControl
 
         Canvas.SetLeft(shape, point.X);
         Canvas.SetTop(shape, point.Y);
-
         AnnotationLayer.Children.Add(shape);
-        _preview = new MarkupItem(shape, new Rect(point, point), _thickness + 2);
+
+        var kind = _tool == QuickMarkupTool.Ellipse ? MarkupItemKind.Ellipse : MarkupItemKind.Rectangle;
+        _preview = new MarkupItem(shape, new Rect(point, point), _thickness + 2, kind);
     }
 
     private void UpdateBox(Point point)
@@ -362,18 +530,15 @@ public partial class QuickMarkupLayer : UserControl
 
         var rect = NormalizeRect(_start, point);
         _shapeRect = rect;
-        Canvas.SetLeft(_preview.Element, rect.X);
-        Canvas.SetTop(_preview.Element, rect.Y);
-        _preview.Element.Width = rect.Width;
-        _preview.Element.Height = rect.Height;
-        _preview = _preview with { Bounds = Inflate(rect, _preview.Padding) };
+        SetBox(_preview, rect);
+        _preview.Bounds = Inflate(rect, _preview.Padding);
     }
 
     private void BeginArrow(Point point)
     {
         var arrow = CreateArrow(point, point, CreateFrozenBrush(_color), _thickness);
         AnnotationLayer.Children.Add(arrow);
-        _preview = new MarkupItem(arrow, new Rect(point, point), _thickness + 6);
+        _preview = new MarkupItem(arrow, new Rect(point, point), _thickness + 8, MarkupItemKind.Arrow);
     }
 
     private void UpdateArrow(Point point)
@@ -385,13 +550,51 @@ public partial class QuickMarkupLayer : UserControl
 
         var line = (Line)container.Children[0];
         var head = (Polygon)container.Children[1];
-
-        line.X2 = point.X;
-        line.Y2 = point.Y;
-        UpdateArrowHead(head, _start, point);
+        UpdateArrowGeometry(line, head, _start, point);
 
         _shapeRect = NormalizeRect(_start, point);
-        _preview = _preview with { Bounds = Inflate(_shapeRect, _preview.Padding) };
+        _preview.Bounds = Inflate(_shapeRect, _preview.Padding);
+    }
+
+    private void BeginStroke(Point point)
+    {
+        var isHighlighter = _tool == QuickMarkupTool.Highlighter;
+        var thickness = isHighlighter ? HighlighterThickness() : _thickness;
+
+        var polyline = new Polyline
+        {
+            Stroke = CreateFrozenBrush(_color),
+            StrokeThickness = thickness,
+            Opacity = isHighlighter ? HighlighterOpacity : 1,
+            StrokeLineJoin = PenLineJoin.Round,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            IsHitTestVisible = false,
+        };
+        polyline.Points.Add(point);
+        AnnotationLayer.Children.Add(polyline);
+
+        _previewPoints = new List<Point> { point };
+        var kind = isHighlighter ? MarkupItemKind.Highlighter : MarkupItemKind.Pen;
+        _preview = new MarkupItem(polyline, new Rect(point, point), thickness / 2 + 2, kind);
+    }
+
+    private void UpdateStroke(Point point)
+    {
+        if (_preview?.Element is not Polyline polyline || _previewPoints is null)
+        {
+            return;
+        }
+
+        var last = _previewPoints[^1];
+        if (Math.Abs(last.X - point.X) < MinPointDistance && Math.Abs(last.Y - point.Y) < MinPointDistance)
+        {
+            return;
+        }
+
+        _previewPoints.Add(point);
+        polyline.Points.Add(point);
+        _preview.Bounds = BoundsOf(_previewPoints);
     }
 
     private void PlaceNumber(Point point)
@@ -408,7 +611,7 @@ public partial class QuickMarkupLayer : UserControl
         {
             Fill = brush,
             Stroke = Brushes.White,
-            StrokeThickness = 1,
+            StrokeThickness = 1.2,
         });
 
         badge.Children.Add(new TextBlock
@@ -416,7 +619,7 @@ public partial class QuickMarkupLayer : UserControl
             Text = _nextNumber.ToString(CultureInfo.InvariantCulture),
             Foreground = Brushes.White,
             FontFamily = new FontFamily("Segoe UI"),
-            FontSize = 12,
+            FontSize = NumberFontSize,
             FontWeight = FontWeights.Bold,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -433,23 +636,48 @@ public partial class QuickMarkupLayer : UserControl
         AnnotationLayer.Children.Add(badge);
         _nextNumber++;
         _shapeRect = rect;
-        Commit(new MarkupItem(badge, rect));
+        Commit(new MarkupItem(badge, rect, 2, MarkupItemKind.Number));
+    }
+
+    private void EraseAt(Point point)
+    {
+        for (var index = _items.Count - 1; index >= 0; index--)
+        {
+            var item = _items[index];
+            if (!Inflate(item.Bounds, 4 + item.Padding).Contains(point))
+            {
+                continue;
+            }
+
+            RemoveItem(item);
+            AppendHistory(new EraseEntry(item, index));
+            return;
+        }
     }
 
     private void Commit(MarkupItem item)
     {
         AddItem(item);
-        AppendHistory(item);
+        AppendHistory(new AddEntry(item));
+
+        if (IsEditable(item))
+        {
+            SelectItem(item);
+        }
+        else
+        {
+            ClearSelection();
+        }
     }
 
-    private void AppendHistory(MarkupItem item)
+    private void AppendHistory(HistoryEntry entry)
     {
         if (_historyIndex < _history.Count)
         {
             _history.RemoveRange(_historyIndex, _history.Count - _historyIndex);
         }
 
-        _history.Add(item);
+        _history.Add(entry);
         _historyIndex = _history.Count;
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -467,10 +695,243 @@ public partial class QuickMarkupLayer : UserControl
         }
     }
 
+    private void InsertItem(MarkupItem item, int index)
+    {
+        index = Math.Clamp(index, 0, _items.Count);
+
+        if (!_items.Contains(item))
+        {
+            _items.Insert(index, item);
+            AnnotationLayer.Children.Insert(index, item.Element);
+        }
+    }
+
     private void RemoveItem(MarkupItem item)
     {
         _items.Remove(item);
         AnnotationLayer.Children.Remove(item.Element);
+
+        if (ReferenceEquals(_selected, item))
+        {
+            ClearSelection();
+        }
+    }
+
+    private static bool IsEditable(MarkupItem item) =>
+        item.Kind is MarkupItemKind.Line or MarkupItemKind.Rectangle
+            or MarkupItemKind.Ellipse or MarkupItemKind.Arrow;
+
+    private void SelectItem(MarkupItem item)
+    {
+        _selected = item;
+        _editMode = EditMode.None;
+        ShowHandles();
+    }
+
+    private void ClearSelection()
+    {
+        _selected = null;
+        _editMode = EditMode.None;
+        HandleLayer.Children.Clear();
+    }
+
+    private void ShowHandles()
+    {
+        HandleLayer.Children.Clear();
+
+        if (_selected is null || !IsEditable(_selected))
+        {
+            return;
+        }
+
+        foreach (var point in GetHandlePoints(_selected))
+        {
+            var dot = new Ellipse
+            {
+                Width = HandleSize,
+                Height = HandleSize,
+                Fill = Brushes.White,
+                Stroke = HandleStroke,
+                StrokeThickness = 1,
+                IsHitTestVisible = false,
+            };
+
+            Canvas.SetLeft(dot, point.X - HandleSize / 2);
+            Canvas.SetTop(dot, point.Y - HandleSize / 2);
+            HandleLayer.Children.Add(dot);
+        }
+    }
+
+    private List<Point> GetHandlePoints(MarkupItem item)
+    {
+        if (item.Kind is MarkupItemKind.Line or MarkupItemKind.Arrow)
+        {
+            var (start, end) = GetEndpoints(item);
+            return new List<Point> { start, end };
+        }
+
+        var rect = GetBox(item);
+        var midX = rect.Left + rect.Width / 2;
+        var midY = rect.Top + rect.Height / 2;
+
+        return new List<Point>
+        {
+            new(rect.Left, rect.Top),
+            new(midX, rect.Top),
+            new(rect.Right, rect.Top),
+            new(rect.Right, midY),
+            new(rect.Right, rect.Bottom),
+            new(midX, rect.Bottom),
+            new(rect.Left, rect.Bottom),
+            new(rect.Left, midY),
+        };
+    }
+
+    private void MoveItem(MarkupItem item, Vector delta)
+    {
+        if (item.Kind is MarkupItemKind.Line or MarkupItemKind.Arrow)
+        {
+            var (start, end) = GetEndpoints(item);
+            SetEndpoints(item, Clamp(start + delta), Clamp(end + delta));
+            return;
+        }
+
+        var rect = GetBox(item);
+        var x = Math.Clamp(rect.X + delta.X, 0, Math.Max(0, Width - rect.Width));
+        var y = Math.Clamp(rect.Y + delta.Y, 0, Math.Max(0, Height - rect.Height));
+        SetBox(item, new Rect(x, y, rect.Width, rect.Height));
+    }
+
+    private void ResizeItem(MarkupItem item, int handleIndex, Point point)
+    {
+        if (item.Kind is MarkupItemKind.Line or MarkupItemKind.Arrow)
+        {
+            var (start, end) = GetEndpoints(item);
+
+            if (handleIndex == 0)
+            {
+                start = point;
+            }
+            else
+            {
+                end = point;
+            }
+
+            SetEndpoints(item, start, end);
+            return;
+        }
+
+        var rect = GetBox(item);
+        var left = rect.Left;
+        var top = rect.Top;
+        var right = rect.Right;
+        var bottom = rect.Bottom;
+
+        switch (handleIndex)
+        {
+            case 0:
+                left = point.X;
+                top = point.Y;
+                break;
+            case 1:
+                top = point.Y;
+                break;
+            case 2:
+                right = point.X;
+                top = point.Y;
+                break;
+            case 3:
+                right = point.X;
+                break;
+            case 4:
+                right = point.X;
+                bottom = point.Y;
+                break;
+            case 5:
+                bottom = point.Y;
+                break;
+            case 6:
+                left = point.X;
+                bottom = point.Y;
+                break;
+            default:
+                left = point.X;
+                break;
+        }
+
+        var normalized = NormalizeRect(new Point(left, top), new Point(right, bottom));
+        normalized.Width = Math.Max(2, normalized.Width);
+        normalized.Height = Math.Max(2, normalized.Height);
+        SetBox(item, normalized);
+    }
+
+    private void UpdateItemBounds(MarkupItem item)
+    {
+        if (item.Kind is MarkupItemKind.Line or MarkupItemKind.Arrow)
+        {
+            var (start, end) = GetEndpoints(item);
+            item.Bounds = Inflate(new Rect(start, end), item.Padding);
+            return;
+        }
+
+        item.Bounds = Inflate(GetBox(item), item.Padding);
+    }
+
+    private (Point Start, Point End) GetEndpoints(MarkupItem item)
+    {
+        if (item.Kind == MarkupItemKind.Line)
+        {
+            var line = (Line)item.Element;
+            return (new Point(line.X1, line.Y1), new Point(line.X2, line.Y2));
+        }
+
+        var container = (Canvas)item.Element;
+        var arrowLine = (Line)container.Children[0];
+        var head = (Polygon)container.Children[1];
+        var tip = head.Points.Count > 0
+            ? head.Points[0]
+            : new Point(arrowLine.X2, arrowLine.Y2);
+
+        return (new Point(arrowLine.X1, arrowLine.Y1), tip);
+    }
+
+    private void SetEndpoints(MarkupItem item, Point start, Point end)
+    {
+        if (item.Kind == MarkupItemKind.Line)
+        {
+            var line = (Line)item.Element;
+            line.X1 = start.X;
+            line.Y1 = start.Y;
+            line.X2 = end.X;
+            line.Y2 = end.Y;
+        }
+        else
+        {
+            var container = (Canvas)item.Element;
+            var line = (Line)container.Children[0];
+            var head = (Polygon)container.Children[1];
+            UpdateArrowGeometry(line, head, start, end);
+        }
+
+        item.Bounds = Inflate(new Rect(start, end), item.Padding);
+    }
+
+    private static Rect GetBox(MarkupItem item)
+    {
+        var element = item.Element;
+        return new Rect(
+            Canvas.GetLeft(element),
+            Canvas.GetTop(element),
+            element.Width,
+            element.Height);
+    }
+
+    private static void SetBox(MarkupItem item, Rect rect)
+    {
+        Canvas.SetLeft(item.Element, rect.X);
+        Canvas.SetTop(item.Element, rect.Y);
+        item.Element.Width = rect.Width;
+        item.Element.Height = rect.Height;
     }
 
     private Point Clamp(Point point)
@@ -479,6 +940,12 @@ public partial class QuickMarkupLayer : UserControl
         var height = Height > 0 ? Height : double.PositiveInfinity;
         return new Point(Math.Clamp(point.X, 0, width), Math.Clamp(point.Y, 0, height));
     }
+
+    private double EffectiveThickness() =>
+        _tool == QuickMarkupTool.Highlighter ? HighlighterThickness() : _thickness;
+
+    private double HighlighterThickness() =>
+        Math.Clamp(_thickness * 3, 8, 36);
 
     private static Canvas CreateArrow(Point start, Point end, Brush brush, double thickness)
     {
@@ -492,22 +959,26 @@ public partial class QuickMarkupLayer : UserControl
             Stroke = brush,
             StrokeThickness = thickness,
             StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Flat,
         };
         var head = new Polygon
         {
             Fill = brush,
-            Stroke = brush,
-            StrokeThickness = 1,
+            Stroke = null,
+            StrokeThickness = 0,
         };
 
-        UpdateArrowHead(head, start, end);
+        UpdateArrowGeometry(line, head, start, end);
         container.Children.Add(line);
         container.Children.Add(head);
         return container;
     }
 
-    private static void UpdateArrowHead(Polygon head, Point start, Point end)
+    /// <summary>
+    /// Строит остриё стрелки: линия заканчивается у основания треугольника,
+    /// сам треугольник — только заливка, поэтому кончик острый, без скругления.
+    /// </summary>
+    private static void UpdateArrowGeometry(Line line, Polygon head, Point start, Point end)
     {
         var dx = end.X - start.X;
         var dy = end.Y - start.Y;
@@ -515,22 +986,49 @@ public partial class QuickMarkupLayer : UserControl
 
         if (length < 0.001)
         {
+            line.X2 = start.X;
+            line.Y2 = start.Y;
             head.Points.Clear();
             return;
         }
 
         var ux = dx / length;
         var uy = dy / length;
-        var headLength = Math.Clamp(length * 0.28, 12, 34);
-        var headWidth = headLength * 0.62;
+        var headLength = Math.Clamp(length * 0.3, 12, 40);
+        var headWidth = headLength * 0.55;
 
         var baseX = end.X - ux * headLength;
         var baseY = end.Y - uy * headLength;
+
+        line.X1 = start.X;
+        line.Y1 = start.Y;
+        line.X2 = baseX;
+        line.Y2 = baseY;
 
         head.Points.Clear();
         head.Points.Add(new Point(end.X, end.Y));
         head.Points.Add(new Point(baseX - uy * headWidth / 2, baseY + ux * headWidth / 2));
         head.Points.Add(new Point(baseX + uy * headWidth / 2, baseY - ux * headWidth / 2));
+    }
+
+    private static Rect BoundsOf(IEnumerable<Point> points)
+    {
+        var left = double.MaxValue;
+        var top = double.MaxValue;
+        var right = double.MinValue;
+        var bottom = double.MinValue;
+        var any = false;
+
+        foreach (var point in points)
+        {
+            any = true;
+            left = Math.Min(left, point.X);
+            top = Math.Min(top, point.Y);
+            right = Math.Max(right, point.X);
+            bottom = Math.Max(bottom, point.Y);
+        }
+
+        return any ? new Rect(left, top, right - left, bottom - top) : Rect.Empty;
     }
 
     private static Rect NormalizeRect(Point first, Point second)
@@ -551,6 +1049,13 @@ public partial class QuickMarkupLayer : UserControl
         return rect;
     }
 
+    private static double Distance(Point first, Point second)
+    {
+        var dx = first.X - second.X;
+        var dy = first.Y - second.Y;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
     private static Brush CreateFrozenBrush(Color color)
     {
         var brush = new SolidColorBrush(color);
@@ -558,5 +1063,28 @@ public partial class QuickMarkupLayer : UserControl
         return brush;
     }
 
-    private sealed record MarkupItem(FrameworkElement Element, Rect Bounds, double Padding = 0);
+    private sealed class MarkupItem
+    {
+        public MarkupItem(FrameworkElement element, Rect bounds, double padding, MarkupItemKind kind)
+        {
+            Element = element;
+            Bounds = bounds;
+            Padding = padding;
+            Kind = kind;
+        }
+
+        public FrameworkElement Element { get; }
+
+        public Rect Bounds { get; set; }
+
+        public double Padding { get; }
+
+        public MarkupItemKind Kind { get; }
+    }
+
+    private abstract record HistoryEntry;
+
+    private sealed record AddEntry(MarkupItem Item) : HistoryEntry;
+
+    private sealed record EraseEntry(MarkupItem Item, int Index) : HistoryEntry;
 }

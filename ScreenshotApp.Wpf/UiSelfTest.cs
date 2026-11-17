@@ -91,6 +91,9 @@ internal static class UiSelfTest
             overlay.ApplyTestStroke(QuickMarkupTool.Ellipse);
             overlay.ApplyTestStroke(QuickMarkupTool.Arrow);
             overlay.ApplyTestStroke(QuickMarkupTool.Number);
+            overlay.ApplyTestStroke(QuickMarkupTool.Pen);
+            overlay.ApplyTestStroke(QuickMarkupTool.Highlighter);
+            overlay.ApplyTestStroke(QuickMarkupTool.Eraser);
             overlay.ApplyTestMarkup();
             RenderContent(overlay, Path.Combine(directory, "overlay-markup.png"));
 
@@ -125,7 +128,7 @@ internal static class UiSelfTest
                     $"Разметка не изменила пиксели после композитинга (непрозрачных пикселей: {opaque}).");
             }
 
-            report.Add("markup-tools: OK (линия, прямоугольник, овал, стрелка, номер)");
+            report.Add("markup-tools: OK (линия, прямоугольник, овал, стрелка, номер, перо, маркер, ластик)");
             report.Add($"overlay: OK ({monitor}), markup {markup.Width}x{markup.Height}");
         }
         catch (Exception ex)
