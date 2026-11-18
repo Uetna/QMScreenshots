@@ -25,16 +25,21 @@ public partial class QuickMarkupLayer : UserControl
     private const double MaxThickness = 24;
     private const double HighlighterOpacity = 0.35;
     private const double HandleSize = 9;
-    private const double HandleHitRadius = 8;
-    private const double HandleVisualSize = 14;
-    private const double RotateHandleOffset = 26;
-    private const double MoveHandleOffset = 16;
+    private const double HandleHitRadius = 10;
+    private const double HandleVisualSize = 18;
+    private const double HandleIconSize = 16;
+    private const double HandleClusterGap = 3;
+    private const double HandleBottomGap = 6;
     private const double TextFontSize = 20;
     private const double BlurBorderThickness = 1.5;
 
     private static readonly Color DefaultColor = Color.FromRgb(0xEF, 0x44, 0x44);
     private static readonly Color BlurAccent = Color.FromRgb(0x3B, 0x82, 0xF6);
     private static readonly Brush HandleStroke = CreateFrozenBrush(Color.FromRgb(0x1A, 0x1A, 0x1A));
+    private static readonly Geometry MoveHandleGeometry = CreateFrozenGeometry(
+        "M18 11h-5V6h3l-4-4l-4 4h3v5H6V8l-4 4l4 4v-3h5v5H8l4 4l4-4h-3v-5h5v3l4-4l-4-4z");
+    private static readonly Geometry RotateHandleGeometry = CreateFrozenGeometry(
+        "M19.07 4.93c-.45-.45-.95-.86-1.48-1.22a9.6 9.6 0 0 0-1.7-.92c-.6-.25-1.24-.45-1.88-.58c-1.32-.27-2.71-.27-4.03 0c-.64.13-1.27.33-1.88.58a9.96 9.96 0 0 0-4.4 3.62a9.6 9.6 0 0 0-.92 1.7c-.25.6-.45 1.24-.58 1.88c-.13.66-.2 1.34-.2 2.01s.07 1.35.2 2.01c.13.64.33 1.27.58 1.88a9.96 9.96 0 0 0 3.62 4.4c.53.36 1.1.67 1.7.92s1.24.45 1.88.58c.66.13 1.34.2 2.01.2s1.35-.07 2.01-.2c.64-.13 1.27-.33 1.88-.58a9.96 9.96 0 0 0 4.4-3.62c.36-.53.67-1.1.92-1.7s.45-1.24.58-1.88c.13-.66.2-1.34.2-2.01h-2a7.85 7.85 0 0 1-.63 3.11c-.2.48-.45.93-.74 1.36c-.28.42-.61.82-.98 1.19c-.36.36-.76.69-1.18.98c-.43.29-.88.54-1.36.74s-.99.36-1.5.47a8 8 0 0 1-4.73-.47c-.48-.2-.93-.45-1.36-.74c-.42-.29-.82-.62-1.18-.98s-.69-.76-.98-1.19a8 8 0 0 1-.74-1.36c-.2-.48-.36-.99-.47-1.5A8 8 0 0 1 3.97 12a7.85 7.85 0 0 1 .63-3.11c.2-.48.45-.93.74-1.36c.29-.42.62-.82.98-1.18s.76-.69 1.18-.98c.43-.29.88-.54 1.36-.74s.99-.36 1.5-.47a8 8 0 0 1 4.73.47c.48.2.93.45 1.36.74c.42.29.82.62 1.18.98c.17.17.32.34.48.52L15.98 9h6V3l-2.45 2.45c-.15-.18-.31-.36-.48-.52Z");
 
     private readonly List<MarkupItem> _items = new();
     private readonly List<HistoryEntry> _history = new();
@@ -1217,7 +1222,6 @@ public partial class QuickMarkupLayer : UserControl
         }
 
         var handles = GetHandles(_selected);
-        DrawRotateConnector(_selected, handles);
 
         foreach (var handle in handles)
         {
@@ -1234,41 +1238,6 @@ public partial class QuickMarkupLayer : UserControl
         }
     }
 
-    private void DrawRotateConnector(MarkupItem item, IReadOnlyList<MarkupHandle> handles)
-    {
-        var index = -1;
-
-        for (var i = 0; i < handles.Count; i++)
-        {
-            if (handles[i].Kind == HandleKind.Rotate)
-            {
-                index = i;
-                break;
-            }
-        }
-
-        if (index < 0)
-        {
-            return;
-        }
-
-        var box = GetBaseBox(item);
-        var center = CenterOf(box);
-        var top = RotatePoint(new Point(center.X, box.Top), center, item.Rotation);
-        var rotate = handles[index].Position;
-
-        HandleLayer.Children.Add(new Line
-        {
-            X1 = top.X,
-            Y1 = top.Y,
-            X2 = rotate.X,
-            Y2 = rotate.Y,
-            Stroke = HandleStroke,
-            StrokeThickness = 1,
-            IsHitTestVisible = false,
-        });
-    }
-
     private static FrameworkElement CreateResizeHandleVisual() =>
         new Ellipse
         {
@@ -1280,7 +1249,13 @@ public partial class QuickMarkupLayer : UserControl
             IsHitTestVisible = false,
         };
 
-    private static FrameworkElement CreateRotateHandleVisual()
+    private static FrameworkElement CreateRotateHandleVisual() =>
+        CreateActionHandleVisual(RotateHandleGeometry);
+
+    private static FrameworkElement CreateMoveHandleVisual() =>
+        CreateActionHandleVisual(MoveHandleGeometry);
+
+    private static FrameworkElement CreateActionHandleVisual(Geometry icon)
     {
         var grid = new Grid
         {
@@ -1291,53 +1266,17 @@ public partial class QuickMarkupLayer : UserControl
 
         grid.Children.Add(new Ellipse
         {
-            Fill = Brushes.White,
-            Stroke = HandleStroke,
-            StrokeThickness = 1,
+            Fill = CreateFrozenBrush(Color.FromArgb(0xE6, 0x0F, 0x11, 0x15)),
+            Stroke = CreateFrozenBrush(Color.FromArgb(0x59, 0xFF, 0xFF, 0xFF)),
+            StrokeThickness = 0.6,
         });
 
         grid.Children.Add(new Path
         {
-            Data = Geometry.Parse("M2,5 A4,4 0 1 1 4,8.5 M2,2 L2,5 L5,5"),
-            Stroke = HandleStroke,
-            StrokeThickness = 1.2,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            Width = 9,
-            Height = 9,
-            Stretch = Stretch.Uniform,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-
-        return grid;
-    }
-
-    private static FrameworkElement CreateMoveHandleVisual()
-    {
-        var grid = new Grid
-        {
-            Width = HandleVisualSize,
-            Height = HandleVisualSize,
-            IsHitTestVisible = false,
-        };
-
-        grid.Children.Add(new Ellipse
-        {
+            Data = icon,
             Fill = Brushes.White,
-            Stroke = HandleStroke,
-            StrokeThickness = 1,
-        });
-
-        grid.Children.Add(new Path
-        {
-            Data = Geometry.Parse("M7,2 L7,12 M2,7 L12,7 M7,2 L5,4 M7,2 L9,4 M7,12 L5,10 M7,12 L9,10 M2,7 L4,5 M2,7 L4,9 M12,7 L10,5 M12,7 L10,9"),
-            Stroke = HandleStroke,
-            StrokeThickness = 1.1,
-            StrokeStartLineCap = PenLineCap.Round,
-            StrokeEndLineCap = PenLineCap.Round,
-            Width = 10,
-            Height = 10,
+            Width = HandleIconSize,
+            Height = HandleIconSize,
             Stretch = Stretch.Uniform,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
@@ -1386,35 +1325,48 @@ public partial class QuickMarkupLayer : UserControl
             }
         }
 
-        if (IsRotatable(item))
+        // Действия располагаются в начале элемента, у нижнего левого угла.
+        // Иконки идут в ряд: сначала перемещение, затем поворот.
+        var visual = item.Bounds.IsEmpty ? box : item.Bounds;
+        var clip = GetHandleBounds();
+        var clusterX = visual.Left + HandleVisualSize / 2;
+        var clusterY = visual.Bottom + HandleBottomGap + HandleVisualSize / 2;
+
+        // У нижней границы выделения разворачиваем ряд внутрь элемента,
+        // иначе иконки будут обрезаны клипом.
+        if (clusterY + HandleVisualSize / 2 > clip.Bottom)
         {
-            var anchor = new Point(center.X, box.Top - RotateHandleOffset);
-            handles.Add(new MarkupHandle(
-                ClampHandle(RotatePoint(anchor, center, item.Rotation)),
-                HandleKind.Rotate,
-                -1));
+            clusterY = visual.Bottom - HandleBottomGap - HandleVisualSize / 2;
         }
 
         if (HasMoveHandle(item))
         {
-            var anchor = item.Kind == MarkupItemKind.Number
-                ? new Point(center.X, box.Top - MoveHandleOffset)
-                : new Point(box.Left + MoveHandleOffset, box.Top + MoveHandleOffset);
-
             handles.Add(new MarkupHandle(
-                ClampHandle(RotatePoint(anchor, center, item.Rotation)),
+                ClampHandle(new Point(clusterX, clusterY)),
                 HandleKind.Move,
                 -2));
+            clusterX += HandleVisualSize + HandleClusterGap;
+        }
+
+        if (IsRotatable(item))
+        {
+            handles.Add(new MarkupHandle(
+                ClampHandle(new Point(clusterX, clusterY)),
+                HandleKind.Rotate,
+                -1));
         }
 
         return handles;
     }
 
-    private Point ClampHandle(Point point)
-    {
-        var bounds = Clip is RectangleGeometry geometry && !geometry.Rect.IsEmpty
+    private Rect GetHandleBounds() =>
+        Clip is RectangleGeometry geometry && !geometry.Rect.IsEmpty
             ? geometry.Rect
             : new Rect(0, 0, Width, Height);
+
+    private Point ClampHandle(Point point)
+    {
+        var bounds = GetHandleBounds();
         var margin = HandleVisualSize / 2;
 
         return new Point(
@@ -1888,6 +1840,29 @@ public partial class QuickMarkupLayer : UserControl
         var brush = new SolidColorBrush(color);
         brush.Freeze();
         return brush;
+    }
+
+    private static Geometry CreateFrozenGeometry(string data)
+    {
+        // Geometry.Parse возвращает уже замороженный StreamGeometry; для смены
+        // правила заливки нужна изменяемая копия.
+        var geometry = Geometry.Parse(data).Clone();
+
+        // SVG по умолчанию использует nonzero; иначе кольцо иконки поворота
+        // вычитается even-odd правилом и остаётся только наконечник.
+        switch (geometry)
+        {
+            case StreamGeometry stream:
+                stream.FillRule = FillRule.Nonzero;
+                break;
+
+            case PathGeometry path:
+                path.FillRule = FillRule.Nonzero;
+                break;
+        }
+
+        geometry.Freeze();
+        return geometry;
     }
 
     private sealed class MarkupItem

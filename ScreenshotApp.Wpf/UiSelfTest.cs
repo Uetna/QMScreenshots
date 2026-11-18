@@ -277,6 +277,8 @@ internal static class UiSelfTest
                     $"У текста нет ручек перемещения/поворота: {string.Join(",", textHandles)}.");
             }
 
+            RenderContent(overlay, Path.Combine(directory, "overlay-text-handles.png"));
+
             if (!overlay.MarkupLayer.TryBeginTextEdit(
                     new Point(textPoint.X + 5, textPoint.Y + 5),
                     out var editedText,
