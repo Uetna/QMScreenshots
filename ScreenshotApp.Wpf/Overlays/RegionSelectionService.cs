@@ -14,7 +14,18 @@ public sealed class RegionSelectionService
     private TaskCompletionSource<RegionSelectionResult?>? _completion;
     private RegionSelectionOverlay? _activeOverlay;
 
-    public Task<RegionSelectionResult?> SelectRegionAsync()
+    public Task<RegionSelectionResult?> SelectRegionAsync() => StartAsync(null);
+
+    /// <summary>
+    /// Открывает оверлей с готовой рамкой по контуру указанного окна.
+    /// </summary>
+    public Task<RegionSelectionResult?> SelectWindowRegionAsync(WindowInfo window)
+    {
+        ArgumentNullException.ThrowIfNull(window);
+        return StartAsync(window);
+    }
+
+    private Task<RegionSelectionResult?> StartAsync(WindowInfo? initialWindow)
     {
         if (_completion is not null)
         {
@@ -27,7 +38,11 @@ public sealed class RegionSelectionService
         try
         {
             var monitors = MonitorEnumerator.Enumerate();
-            var cursorMonitor = MonitorEnumerator.GetNearestToCursor();
+            var activeMonitor = initialWindow is null
+                ? MonitorEnumerator.GetNearestToCursor()
+                : MonitorEnumerator.GetNearest(
+                    initialWindow.Bounds.X + initialWindow.Bounds.Width / 2,
+                    initialWindow.Bounds.Y + initialWindow.Bounds.Height / 2);
 
             foreach (var monitor in monitors)
             {
@@ -36,6 +51,16 @@ public sealed class RegionSelectionService
                 overlay.Cancelled += OnCancelled;
                 overlay.Closed += OnOverlayClosed;
                 overlay.BecameActive += OnOverlayActivated;
+
+                if (initialWindow is not null && monitor.Handle == activeMonitor.Handle)
+                {
+                    var frame = initialWindow.Bounds.Intersect(monitor.Bounds);
+                    if (!frame.IsEmpty)
+                    {
+                        overlay.SetInitialSelection(frame);
+                    }
+                }
+
                 _overlays.Add(overlay);
                 overlay.Show();
 
@@ -46,7 +71,7 @@ public sealed class RegionSelectionService
                 }
             }
 
-            var active = _overlays.FirstOrDefault(o => o.Monitor.Handle == cursorMonitor.Handle)
+            var active = _overlays.FirstOrDefault(o => o.Monitor.Handle == activeMonitor.Handle)
                 ?? _overlays.FirstOrDefault();
 
             if (active is not null && _completion is not null)

@@ -16,6 +16,9 @@
     <AssemblyTitle>QM Screenshots</AssemblyTitle>
     <Description>QM Screenshots — скриншотер для Windows</Description>
     <Version>1.0.0</Version>
+    <!-- SDK-контракт 22621 нужен для отключения жёлтой рамки Windows.Graphics.Capture,
+         но приложение по-прежнему запускается на Windows 10 2004+. -->
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
   </PropertyGroup>
 
 </Project>

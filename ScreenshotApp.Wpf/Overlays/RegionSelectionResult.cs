@@ -4,7 +4,7 @@ namespace ScreenshotApp.Wpf.Overlays;
 
 /// <summary>
 /// Результат выбора области: монитор, прямоугольник в физических пикселях виртуального экрана,
-/// действие захвата, контур произвольной формы и готовая разметка.
+/// действие захвата, контур произвольной формы, готовая разметка и области размытия.
 /// </summary>
 public sealed record RegionSelectionResult(
     MonitorInfo Monitor,
@@ -13,4 +13,5 @@ public sealed record RegionSelectionResult(
     IntPtr WindowHandle = default,
     CaptureAction Action = CaptureAction.Capture,
     IReadOnlyList<PixelPoint>? FreeformPolygon = null,
-    CapturedImage? MarkupOverlay = null);
+    CapturedImage? MarkupOverlay = null,
+    IReadOnlyList<PixelRect>? BlurRegions = null);

@@ -14,6 +14,8 @@ public enum QuickMarkupTool
     Pen,
     Highlighter,
     Eraser,
+    Text,
+    Blur,
 }
 
 /// <summary>
@@ -28,4 +30,6 @@ internal enum MarkupItemKind
     Number,
     Pen,
     Highlighter,
+    Text,
+    Blur,
 }

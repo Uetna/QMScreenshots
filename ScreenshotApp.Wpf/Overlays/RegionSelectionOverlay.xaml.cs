@@ -55,6 +55,9 @@ public partial class RegionSelectionOverlay : Window
     private bool _markupEnabled = true;
     private bool _freeformClosed;
     private readonly List<Point> _freeformPoints = new();
+    private TextBox? _textBox;
+    private bool _textCommitting;
+    private PixelRect _initialSelection = PixelRect.Empty;
 
     public RegionSelectionOverlay(MonitorInfo monitor)
     {
@@ -122,10 +125,22 @@ public partial class RegionSelectionOverlay : Window
 
         if (active && !_hintShown)
         {
-            ShowHint(_mode == SelectionMode.FullScreen
-                ? "Весь экран · Enter — захват"
-                : "Выделите фрагмент · Esc — отмена");
+            ShowHint(_mode switch
+            {
+                SelectionMode.FullScreen => "Весь экран · Enter — захват",
+                _ when !_selectionRect.IsEmpty => "Enter — захват · Esc — отмена",
+                _ => "Выделите фрагмент · Esc — отмена",
+            });
         }
+    }
+
+    /// <summary>
+    /// Задаёт готовую рамку захвата (например, контур активного окна) до показа оверлея.
+    /// Координаты — физические пиксели виртуального рабочего стола.
+    /// </summary>
+    public void SetInitialSelection(PixelRect physicalRect)
+    {
+        _initialSelection = physicalRect;
     }
 
     private void UpdateToolbarVisibility()
@@ -213,6 +228,13 @@ public partial class RegionSelectionOverlay : Window
             _selectionRect = Rect.Empty;
             _windowUnderCursor = null;
 
+            if (!_initialSelection.IsEmpty)
+            {
+                _mode = SelectionMode.Rectangle;
+                _selectionRect = ToLocalRect(_initialSelection);
+                _initialSelection = PixelRect.Empty;
+            }
+
             Toolbar.SetMode(_mode);
             Toolbar.SetMarkupEnabled(true);
             MarkupLayer.SetTool(Toolbar.Tool);
@@ -243,6 +265,7 @@ public partial class RegionSelectionOverlay : Window
         }
 
         _mode = mode;
+        CancelText();
         MarkupLayer.Clear();
         Toolbar.SetMode(mode);
 
@@ -322,6 +345,13 @@ public partial class RegionSelectionOverlay : Window
 
         var point = e.GetPosition(RootGrid);
 
+        // Клик по полю ввода не должен ни завершать ввод, ни начинать новое выделение.
+        if (_textBox is not null && IsInsideTextEditor(e.OriginalSource))
+        {
+            _textBox.Focus();
+            return;
+        }
+
         // Проверка по источнику события, а не по IsMouseOver: панель могла появиться
         // под неподвижным курсором, и IsMouseOver ещё не успел обновиться.
         var wasOverToolbar = Toolbar.Visibility == Visibility.Visible && IsInsideToolbar(e.OriginalSource);
@@ -334,6 +364,9 @@ public partial class RegionSelectionOverlay : Window
             return;
         }
 
+        // Клик мимо поля ввода фиксирует набранный текст.
+        CommitText();
+
         if (Toolbar.IsFlyoutOpen)
         {
             Toolbar.CloseFlyouts();
@@ -342,6 +375,12 @@ public partial class RegionSelectionOverlay : Window
         _dragStart = point;
         _selectionBeforeDrag = _selectionRect;
         _dragged = false;
+
+        if (TryBeginTextEditing(point))
+        {
+            e.Handled = true;
+            return;
+        }
 
         if (TryBeginAnnotationEdit(point))
         {
@@ -563,6 +602,12 @@ public partial class RegionSelectionOverlay : Window
             return;
         }
 
+        // Пока открыт ввод текста, клавиши принадлежат ему (Enter — принять, Esc — отменить).
+        if (_textBox is not null)
+        {
+            return;
+        }
+
         var control = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
         var shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
 
@@ -636,7 +681,11 @@ public partial class RegionSelectionOverlay : Window
     {
         base.OnPreviewMouseRightButtonDown(e);
 
-        if (Toolbar.IsFlyoutOpen)
+        if (_textBox is not null)
+        {
+            CancelText();
+        }
+        else if (Toolbar.IsFlyoutOpen)
         {
             Toolbar.CloseFlyouts();
         }
@@ -740,7 +789,7 @@ public partial class RegionSelectionOverlay : Window
 
         var y = _selectionRect.Top + _selectionRect.Height * 0.5;
         var start = new Point(_selectionRect.Left + _selectionRect.Width * 0.2, y);
-        var endY = tool is QuickMarkupTool.Rectangle or QuickMarkupTool.Ellipse
+        var endY = tool is QuickMarkupTool.Rectangle or QuickMarkupTool.Ellipse or QuickMarkupTool.Blur
             ? y + _selectionRect.Height * 0.25
             : y;
         var end = new Point(_selectionRect.Left + _selectionRect.Width * 0.8, endY);
@@ -793,6 +842,36 @@ public partial class RegionSelectionOverlay : Window
         Toolbar.SetTool(QuickMarkupTool.Rectangle);
         MarkupLayer.SetTool(QuickMarkupTool.Rectangle);
         MarkupLayer.AddSampleForTest();
+        UpdateMarkupHistory();
+    }
+
+    internal void ApplyTestText(string text)
+    {
+        if (_selectionRect.IsEmpty)
+        {
+            throw new InvalidOperationException("Для текста нужно выделение.");
+        }
+
+        Toolbar.SetTool(QuickMarkupTool.Text);
+        MarkupLayer.SetTool(QuickMarkupTool.Text);
+        BeginTextEditing(
+            new Point(
+                _selectionRect.Left + _selectionRect.Width * 0.15,
+                _selectionRect.Top + _selectionRect.Height * 0.65));
+
+        if (_textBox is null)
+        {
+            throw new InvalidOperationException("Поле ввода текста не открылось.");
+        }
+
+        _textBox.Text = text;
+        CommitText();
+
+        if (_textBox is not null)
+        {
+            throw new InvalidOperationException("Поле ввода текста не закрылось после фиксации.");
+        }
+
         UpdateMarkupHistory();
     }
 
@@ -988,6 +1067,164 @@ public partial class RegionSelectionOverlay : Window
         }
     }
 
+    private bool TryBeginTextEditing(Point point)
+    {
+        if (!_markupEnabled || _mode == SelectionMode.Window || MarkupLayer.Tool != QuickMarkupTool.Text)
+        {
+            return false;
+        }
+
+        if (_selectionRect.IsEmpty || !_selectionRect.Contains(point))
+        {
+            return false;
+        }
+
+        if (_mode == SelectionMode.Rectangle
+            && HitTestHandle(point) is not SelectionHandle.None and not SelectionHandle.Move)
+        {
+            return false;
+        }
+
+        BeginTextEditing(point);
+        return true;
+    }
+
+    private void BeginTextEditing(Point point)
+    {
+        CancelText();
+
+        var brush = new SolidColorBrush(MarkupLayer.Color);
+        brush.Freeze();
+
+        var box = new TextBox
+        {
+            MinWidth = 140,
+            FontFamily = new FontFamily("Segoe UI"),
+            FontSize = 20,
+            FontWeight = FontWeights.SemiBold,
+            Foreground = brush,
+            CaretBrush = brush,
+            Background = new SolidColorBrush(Color.FromArgb(0x46, 0, 0, 0)),
+            BorderBrush = brush,
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(4, 2, 4, 2),
+            AcceptsReturn = false,
+        };
+
+        Canvas.SetLeft(box, Math.Clamp(point.X, 0, Math.Max(0, ViewWidth - 140)));
+        Canvas.SetTop(box, Math.Clamp(point.Y, 0, Math.Max(0, ViewHeight - 32)));
+        TextEditLayer.Children.Add(box);
+        _textBox = box;
+
+        box.KeyDown += OnTextEditorKeyDown;
+        box.LostFocus += OnTextEditorLostFocus;
+        box.Focus();
+        Keyboard.Focus(box);
+    }
+
+    private void OnTextEditorKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            CommitText();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape)
+        {
+            CancelText();
+            e.Handled = true;
+        }
+    }
+
+    private void OnTextEditorLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (!_textCommitting)
+        {
+            CommitText();
+        }
+    }
+
+    private void CommitText()
+    {
+        if (_textBox is null || _textCommitting)
+        {
+            return;
+        }
+
+        _textCommitting = true;
+
+        try
+        {
+            var box = _textBox;
+            _textBox = null;
+
+            box.KeyDown -= OnTextEditorKeyDown;
+            box.LostFocus -= OnTextEditorLostFocus;
+
+            var text = box.Text;
+            var left = Canvas.GetLeft(box);
+            var top = Canvas.GetTop(box);
+            TextEditLayer.Children.Remove(box);
+
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                MarkupLayer.AddText(
+                    new Point(double.IsNaN(left) ? 0 : left, double.IsNaN(top) ? 0 : top),
+                    text);
+                UpdateMarkupHistory();
+            }
+        }
+        finally
+        {
+            _textCommitting = false;
+        }
+
+        Focus();
+        UpdateChrome();
+    }
+
+    private void CancelText()
+    {
+        if (_textBox is null)
+        {
+            return;
+        }
+
+        _textCommitting = true;
+
+        try
+        {
+            var box = _textBox;
+            _textBox = null;
+            box.KeyDown -= OnTextEditorKeyDown;
+            box.LostFocus -= OnTextEditorLostFocus;
+            TextEditLayer.Children.Remove(box);
+        }
+        finally
+        {
+            _textCommitting = false;
+        }
+    }
+
+    private bool IsInsideTextEditor(object? source)
+    {
+        var current = source as DependencyObject;
+
+        while (current is not null)
+        {
+            if (current is TextBox)
+            {
+                return true;
+            }
+
+            current = current is Visual
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
     private bool TryBeginAnnotationEdit(Point point)
     {
         if (!_markupEnabled || _mode == SelectionMode.Window)
@@ -995,7 +1232,8 @@ public partial class RegionSelectionOverlay : Window
             return false;
         }
 
-        if (MarkupLayer.Tool is QuickMarkupTool.None or QuickMarkupTool.Number or QuickMarkupTool.Eraser)
+        if (MarkupLayer.Tool is QuickMarkupTool.None or QuickMarkupTool.Number
+            or QuickMarkupTool.Eraser or QuickMarkupTool.Text)
         {
             return false;
         }
@@ -1428,6 +1666,14 @@ public partial class RegionSelectionOverlay : Window
 
     private void UpdateCursor(Point point)
     {
+        if (_mode != SelectionMode.Window
+            && MarkupLayer.Tool == QuickMarkupTool.Text
+            && _selectionRect.Contains(point))
+        {
+            Cursor = Cursors.IBeam;
+            return;
+        }
+
         if (_mode != SelectionMode.Rectangle
             || (MarkupLayer.Tool != QuickMarkupTool.None && _selectionRect.Contains(point)))
         {
@@ -1564,6 +1810,8 @@ public partial class RegionSelectionOverlay : Window
             return;
         }
 
+        CommitText();
+
         if (!TryBuildResult(action, out var result))
         {
             ShowHint(_mode switch
@@ -1639,6 +1887,10 @@ public partial class RegionSelectionOverlay : Window
             ? MarkupLayer.RenderMarkup(Monitor, region)
             : null;
 
+        var blurRegions = _markupEnabled && _mode != SelectionMode.Window
+            ? BuildBlurRegions(region)
+            : null;
+
         result = new RegionSelectionResult(
             Monitor,
             region,
@@ -1646,8 +1898,41 @@ public partial class RegionSelectionOverlay : Window
             default,
             action,
             polygon,
-            markup);
+            markup,
+            blurRegions);
         return true;
+    }
+
+    /// <summary>
+    /// Переводит области размытия из DIP в пиксели, локальные для снимка.
+    /// </summary>
+    private IReadOnlyList<PixelRect>? BuildBlurRegions(PixelRect region)
+    {
+        var areas = MarkupLayer.GetBlurRegions();
+        if (areas.Count == 0)
+        {
+            return null;
+        }
+
+        var local = new PixelRect(0, 0, region.Width, region.Height);
+        var regions = new List<PixelRect>(areas.Count);
+
+        foreach (var area in areas)
+        {
+            var physical = ToPhysicalRect(area);
+            if (physical.IsEmpty)
+            {
+                continue;
+            }
+
+            var clipped = physical.Offset(-region.X, -region.Y).Intersect(local);
+            if (clipped.Width >= 2 && clipped.Height >= 2)
+            {
+                regions.Add(clipped);
+            }
+        }
+
+        return regions.Count > 0 ? regions : null;
     }
 
     private IReadOnlyList<PixelPoint> BuildLocalPolygon(IReadOnlyList<Point> points, PixelRect region)
@@ -1671,6 +1956,7 @@ public partial class RegionSelectionOverlay : Window
             return;
         }
 
+        CancelText();
         _finished = true;
         _hintTimer.Stop();
         ReleaseMouseCapture();

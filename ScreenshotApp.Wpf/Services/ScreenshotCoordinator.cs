@@ -43,6 +43,12 @@ public sealed class ScreenshotCoordinator
     /// <summary>Интерактивный выбор области; задаётся слоем UI.</summary>
     public Func<Task<RegionSelectionResult?>>? RegionSelector { get; set; }
 
+    /// <summary>
+    /// Оверлей с готовой рамкой активного окна; задаётся слоем UI.
+    /// Возвращает <c>null</c>, если пользователь отменил выбор.
+    /// </summary>
+    public Func<WindowInfo, Task<RegionSelectionResult?>>? WindowRegionSelector { get; set; }
+
     /// <summary>Показ редактора; задаётся слоем UI.</summary>
     public Func<CapturedImage, string, Task>? EditorPresenter { get; set; }
 
@@ -83,43 +89,15 @@ public sealed class ScreenshotCoordinator
             {
                 image = await _capture.CaptureWholeMonitorAsync(monitor);
             }
-            else if (selection is { IsWindowSnap: true, WindowHandle: not 0 })
-            {
-                image = await _capture.CaptureWindowAsync(selection.WindowHandle);
-            }
             else
             {
-                // Дожидаемся кадра композитора, в котором оверлей уже скрыт.
-                await CompositionWaiter.WaitForDesktopUpdateAsync();
-                image = await _capture.CaptureRegionAsync(selection.Monitor, selection.Region);
+                image = await CaptureSelectionAsync(selection);
             }
 
-            if (selection is { FreeformPolygon: not null })
-            {
-                image = BitmapMasker.ApplyMask(image, selection.FreeformPolygon);
-            }
-
-            if (selection is { MarkupOverlay: not null })
-            {
-                image = ImageCompositor.Composite(image, selection.MarkupOverlay, 0, 0);
-            }
+            image = ApplySelectionPostProcessing(image, selection);
 
             var action = selection?.Action ?? CaptureAction.Capture;
-
-            switch (action)
-            {
-                case CaptureAction.CopyOnly:
-                    await CopyOnlyAsync(image);
-                    break;
-
-                case CaptureAction.SaveAs:
-                    SaveAs(image);
-                    break;
-
-                default:
-                    await CompleteCaptureAsync(image, "Снимок области");
-                    break;
-            }
+            await ApplyActionAsync(image, action);
 
             AppLogger.Info($"Цикл захвата области завершён за {stopwatch.ElapsedMilliseconds} мс ({action}).");
         }
@@ -169,6 +147,23 @@ public sealed class ScreenshotCoordinator
                 return;
             }
 
+            // Окно не снимается сразу: оверлей получает готовую рамку по его контуру,
+            // и пользователь продолжает обычный захват области с разметкой и действиями.
+            if (WindowRegionSelector is not null)
+            {
+                var selection = await WindowRegionSelector(window);
+                if (selection is null)
+                {
+                    AppLogger.Info("Выбор области для активного окна отменён.");
+                    return;
+                }
+
+                var selected = await CaptureSelectionAsync(selection);
+                selected = ApplySelectionPostProcessing(selected, selection);
+                await ApplyActionAsync(selected, selection.Action, $"Окно: {window.Title}");
+                return;
+            }
+
             var image = await _capture.CaptureWindowAsync(window.Handle);
             await CompleteCaptureAsync(image, $"Окно: {window.Title}");
         }
@@ -187,6 +182,57 @@ public sealed class ScreenshotCoordinator
         finally
         {
             _busy = false;
+        }
+    }
+
+    private async Task<CapturedImage> CaptureSelectionAsync(RegionSelectionResult selection)
+    {
+        if (selection is { IsWindowSnap: true, WindowHandle: not 0 })
+        {
+            return await _capture.CaptureWindowAsync(selection.WindowHandle);
+        }
+
+        // Дожидаемся кадра композитора, в котором оверлей уже скрыт.
+        await CompositionWaiter.WaitForDesktopUpdateAsync();
+        return await _capture.CaptureRegionAsync(selection.Monitor, selection.Region);
+    }
+
+    private static CapturedImage ApplySelectionPostProcessing(CapturedImage image, RegionSelectionResult? selection)
+    {
+        // Размытие применяется к фону до маски и до наложения разметки.
+        if (selection?.BlurRegions is { Count: > 0 } blurRegions)
+        {
+            image = ImageBlurrer.Blur(image, blurRegions);
+        }
+
+        if (selection is { FreeformPolygon: not null })
+        {
+            image = BitmapMasker.ApplyMask(image, selection.FreeformPolygon);
+        }
+
+        if (selection is { MarkupOverlay: not null })
+        {
+            image = ImageCompositor.Composite(image, selection.MarkupOverlay, 0, 0);
+        }
+
+        return image;
+    }
+
+    private async Task ApplyActionAsync(CapturedImage image, CaptureAction action, string title = "Снимок области")
+    {
+        switch (action)
+        {
+            case CaptureAction.CopyOnly:
+                await CopyOnlyAsync(image);
+                break;
+
+            case CaptureAction.SaveAs:
+                SaveAs(image);
+                break;
+
+            default:
+                await CompleteCaptureAsync(image, title);
+                break;
         }
     }
 

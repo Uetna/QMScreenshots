@@ -157,6 +157,7 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService, IDisp
 
         try
         {
+            DisableCaptureBorder(session);
             session.StartCapture();
             capturedFrame = await completion.Task.ConfigureAwait(false);
 
@@ -185,6 +186,27 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService, IDisp
         {
             framePool.FrameArrived -= OnFrameArrived;
             capturedFrame?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Windows 11 рисует жёлтую рамку вокруг захватываемого монитора или окна.
+    /// На 22H2+ её можно отключить до старта сессии; на Windows 10 API отсутствует.
+    /// </summary>
+    private static void DisableCaptureBorder(GraphicsCaptureSession session)
+    {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621))
+        {
+            return;
+        }
+
+        try
+        {
+            session.IsBorderRequired = false;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("Не удалось отключить жёлтую рамку захвата Windows.", ex);
         }
     }
 

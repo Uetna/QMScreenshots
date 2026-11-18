@@ -101,6 +101,8 @@ internal static class UiSelfTest
             overlay.ApplyTestStroke(QuickMarkupTool.Pen);
             overlay.ApplyTestStroke(QuickMarkupTool.Highlighter);
             overlay.ApplyTestStroke(QuickMarkupTool.Eraser);
+            overlay.ApplyTestStroke(QuickMarkupTool.Blur);
+            overlay.ApplyTestText("Подпись");
             overlay.ApplyTestMarkup();
             RenderContent(overlay, Path.Combine(directory, "overlay-markup.png"));
 
@@ -116,6 +118,41 @@ internal static class UiSelfTest
             {
                 throw new InvalidOperationException(
                     $"Размер разметки {markup.Width}x{markup.Height} не совпал с выделением {selection.Width}x{selection.Height}.");
+            }
+
+            var built = overlay.BuildResultForTest(CaptureAction.Capture)
+                ?? throw new InvalidOperationException("Оверлей не собрал результат с разметкой.");
+
+            if (built.BlurRegions is null || built.BlurRegions.Count == 0)
+            {
+                throw new InvalidOperationException("Область размытия не попала в результат захвата.");
+            }
+
+            foreach (var blurRegion in built.BlurRegions)
+            {
+                if (blurRegion.X < 0 || blurRegion.Y < 0
+                    || blurRegion.Right > markup.Width || blurRegion.Bottom > markup.Height)
+                {
+                    throw new InvalidOperationException(
+                        $"Область размытия вышла за снимок: {blurRegion} при {markup.Width}x{markup.Height}.");
+                }
+            }
+
+            var blurSource = CreateGradientImage(markup.Width, markup.Height);
+            var blurred = ImageBlurrer.Blur(blurSource, built.BlurRegions);
+            var changedPixels = 0;
+
+            for (var offset = 0; offset < blurSource.Pixels.Length; offset += 4)
+            {
+                if (blurSource.Pixels[offset] != blurred.Pixels[offset])
+                {
+                    changedPixels++;
+                }
+            }
+
+            if (changedPixels == 0)
+            {
+                throw new InvalidOperationException("Размытие не изменило пиксели внутри области.");
             }
 
             var background = CreateSolidImage(markup.Width, markup.Height, 0, 0, 0);
@@ -140,8 +177,8 @@ internal static class UiSelfTest
                     $"Разметка не изменила пиксели после композитинга (непрозрачных пикселей: {opaque}).");
             }
 
-            report.Add("markup-tools: OK (линия, прямоугольник, овал, стрелка, номер, перо, маркер, ластик)");
-            report.Add($"overlay: OK ({monitor}), markup {markup.Width}x{markup.Height}");
+            report.Add("markup-tools: OK (линия, прямоугольник, овал, стрелка, номер, перо, маркер, ластик, текст, размытие)");
+            report.Add($"overlay: OK ({monitor}), markup {markup.Width}x{markup.Height}, blur {built.BlurRegions.Count}");
         }
         catch (Exception ex)
         {
@@ -478,6 +515,25 @@ internal static class UiSelfTest
             pixels[offset + 1] = green;
             pixels[offset + 2] = red;
             pixels[offset + 3] = 255;
+        }
+
+        return new CapturedImage(width, height, 96, 96, pixels);
+    }
+
+    private static CapturedImage CreateGradientImage(int width, int height)
+    {
+        var pixels = new byte[width * height * 4];
+
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var offset = (y * width + x) * 4;
+                pixels[offset + 0] = (byte)(x % 251);
+                pixels[offset + 1] = (byte)(y % 241);
+                pixels[offset + 2] = (byte)((x * 7 + y * 13) % 239);
+                pixels[offset + 3] = 255;
+            }
         }
 
         return new CapturedImage(width, height, 96, 96, pixels);

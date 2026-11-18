@@ -112,6 +112,7 @@ public partial class App : Application
 
         _regionSelection = new RegionSelectionService();
         _coordinator.RegionSelector = _regionSelection.SelectRegionAsync;
+        _coordinator.WindowRegionSelector = _regionSelection.SelectWindowRegionAsync;
         _coordinator.EditorPresenter = ShowEditorAsync;
         _coordinator.SaveAsPresenter = ShowSaveAsDialog;
         _coordinator.ErrorReported += (_, message) => ShowError(message);

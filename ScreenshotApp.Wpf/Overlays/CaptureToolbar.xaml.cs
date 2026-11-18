@@ -248,6 +248,8 @@ public partial class CaptureToolbar : UserControl
 
         var tool = ReferenceEquals(sender, ToolPenButton) ? QuickMarkupTool.Pen
             : ReferenceEquals(sender, ToolHighlighterButton) ? QuickMarkupTool.Highlighter
+            : ReferenceEquals(sender, ToolTextButton) ? QuickMarkupTool.Text
+            : ReferenceEquals(sender, ToolBlurButton) ? QuickMarkupTool.Blur
             : QuickMarkupTool.Eraser;
 
         ApplyTool(tool);
@@ -545,11 +547,15 @@ public partial class CaptureToolbar : UserControl
         ToolPenButton.IsEnabled = _markupEnabled;
         ToolHighlighterButton.IsEnabled = _markupEnabled;
         ToolEraserButton.IsEnabled = _markupEnabled;
+        ToolTextButton.IsEnabled = _markupEnabled;
+        ToolBlurButton.IsEnabled = _markupEnabled;
         ColorButton.IsEnabled = _markupEnabled;
         ThicknessButton.IsEnabled = _markupEnabled;
         ToolPenButton.IsChecked = _tool == QuickMarkupTool.Pen;
         ToolHighlighterButton.IsChecked = _tool == QuickMarkupTool.Highlighter;
         ToolEraserButton.IsChecked = _tool == QuickMarkupTool.Eraser;
+        ToolTextButton.IsChecked = _tool == QuickMarkupTool.Text;
+        ToolBlurButton.IsChecked = _tool == QuickMarkupTool.Blur;
         ToolIconHost.Content = CreateToolIcon(_tool);
         UpdateHistoryButtons();
     }
@@ -621,6 +627,8 @@ public partial class CaptureToolbar : UserControl
         QuickMarkupTool.Pen => "IconPen",
         QuickMarkupTool.Highlighter => "IconHighlighter",
         QuickMarkupTool.Eraser => "IconEraser",
+        QuickMarkupTool.Text => "IconText",
+        QuickMarkupTool.Blur => "IconBlur",
         _ => "IconRectangle",
     };
 
@@ -630,6 +638,11 @@ public partial class CaptureToolbar : UserControl
         QuickMarkupTool.Ellipse => "Овал",
         QuickMarkupTool.Arrow => "Стрелка",
         QuickMarkupTool.Number => "Порядковый номер",
+        QuickMarkupTool.Pen => "Перо",
+        QuickMarkupTool.Highlighter => "Маркер",
+        QuickMarkupTool.Eraser => "Ластик",
+        QuickMarkupTool.Text => "Текст",
+        QuickMarkupTool.Blur => "Размытие",
         _ => "Прямоугольник",
     };
 

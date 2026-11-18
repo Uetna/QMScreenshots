@@ -25,8 +25,11 @@ public partial class QuickMarkupLayer : UserControl
     private const double HighlighterOpacity = 0.35;
     private const double HandleSize = 9;
     private const double HandleHitRadius = 8;
+    private const double TextFontSize = 20;
+    private const double BlurBorderThickness = 1.5;
 
     private static readonly Color DefaultColor = Color.FromRgb(0xEF, 0x44, 0x44);
+    private static readonly Color BlurAccent = Color.FromRgb(0x3B, 0x82, 0xF6);
     private static readonly Brush HandleStroke = CreateFrozenBrush(Color.FromRgb(0x1A, 0x1A, 0x1A));
 
     private readonly List<MarkupItem> _items = new();
@@ -209,6 +212,9 @@ public partial class QuickMarkupLayer : UserControl
             case QuickMarkupTool.Highlighter:
                 BeginStroke(clamped);
                 break;
+            case QuickMarkupTool.Blur:
+                BeginBlur(clamped);
+                break;
             case QuickMarkupTool.Eraser:
                 _erasing = true;
                 EraseAt(clamped);
@@ -238,6 +244,7 @@ public partial class QuickMarkupLayer : UserControl
                 break;
             case QuickMarkupTool.Rectangle:
             case QuickMarkupTool.Ellipse:
+            case QuickMarkupTool.Blur:
                 UpdateBox(clamped);
                 break;
             case QuickMarkupTool.Arrow:
@@ -412,27 +419,64 @@ public partial class QuickMarkupLayer : UserControl
         AnnotationLayer.Arrange(new Rect(0, 0, width, height));
         AnnotationLayer.UpdateLayout();
 
-        // Размер рендера берём из физических границ монитора, а DPI — из отношения
-        // «физические пиксели / DIP слоя», чтобы не потерять крайний пиксель при округлении.
-        var pixelWidth = Math.Max(1, monitor.Bounds.Width);
-        var pixelHeight = Math.Max(1, monitor.Bounds.Height);
-        var dpiX = pixelWidth / width * 96.0;
-        var dpiY = pixelHeight / height * 96.0;
+        // Пунктирные контуры размытия — только подсказка в оверлее. Настоящее размытие
+        // применяется к снимку в координаторе, поэтому в слой они не запекаются.
+        var hiddenBlur = HideBlurPreviews();
 
-        var full = QuickMarkupRenderer.RenderToCapturedImage(
-            AnnotationLayer,
-            pixelWidth,
-            pixelHeight,
-            dpiX,
-            dpiY);
+        try
+        {
+            // Размер рендера берём из физических границ монитора, а DPI — из отношения
+            // «физические пиксели / DIP слоя», чтобы не потерять крайний пиксель при округлении.
+            var pixelWidth = Math.Max(1, monitor.Bounds.Width);
+            var pixelHeight = Math.Max(1, monitor.Bounds.Height);
+            var dpiX = pixelWidth / width * 96.0;
+            var dpiY = pixelHeight / height * 96.0;
 
-        var local = new PixelRect(
-            selection.X - monitor.Bounds.X,
-            selection.Y - monitor.Bounds.Y,
-            selection.Width,
-            selection.Height);
+            var full = QuickMarkupRenderer.RenderToCapturedImage(
+                AnnotationLayer,
+                pixelWidth,
+                pixelHeight,
+                dpiX,
+                dpiY);
 
-        return BitmapCropper.Crop(full, local);
+            var local = new PixelRect(
+                selection.X - monitor.Bounds.X,
+                selection.Y - monitor.Bounds.Y,
+                selection.Width,
+                selection.Height);
+
+            return BitmapCropper.Crop(full, local);
+        }
+        finally
+        {
+            foreach (var element in hiddenBlur)
+            {
+                element.Visibility = Visibility.Visible;
+            }
+        }
+    }
+
+    private List<UIElement> HideBlurPreviews()
+    {
+        var hidden = new List<UIElement>();
+
+        if (_preview is { Kind: MarkupItemKind.Blur } preview
+            && preview.Element.Visibility == Visibility.Visible)
+        {
+            preview.Element.Visibility = Visibility.Collapsed;
+            hidden.Add(preview.Element);
+        }
+
+        foreach (var item in _items)
+        {
+            if (item.Kind == MarkupItemKind.Blur && item.Element.Visibility == Visibility.Visible)
+            {
+                item.Element.Visibility = Visibility.Collapsed;
+                hidden.Add(item.Element);
+            }
+        }
+
+        return hidden;
     }
 
     internal void AddSampleForTest()
@@ -478,6 +522,25 @@ public partial class QuickMarkupLayer : UserControl
             Inflate(new Rect(start, end), _thickness + 6),
             _thickness + 6,
             MarkupItemKind.Arrow));
+
+        AddText(new Point(width * 0.08, height * 0.5), "Пример текста");
+
+        var blurRect = new Rect(width * 0.58, height * 0.68, width * 0.22, height * 0.14);
+        var blur = new Rectangle
+        {
+            Stroke = CreateFrozenBrush(BlurAccent),
+            StrokeThickness = BlurBorderThickness,
+            StrokeDashArray = new DoubleCollection { 4, 3 },
+            Fill = CreateFrozenBrush(Color.FromArgb(0x1E, 0x3B, 0x82, 0xF6)),
+            IsHitTestVisible = false,
+        };
+
+        blur.Width = blurRect.Width;
+        blur.Height = blurRect.Height;
+        Canvas.SetLeft(blur, blurRect.X);
+        Canvas.SetTop(blur, blurRect.Y);
+        AnnotationLayer.Children.Add(blur);
+        Commit(new MarkupItem(blur, blurRect, 2, MarkupItemKind.Blur));
     }
 
     private void BeginLine(Point point)
@@ -542,6 +605,86 @@ public partial class QuickMarkupLayer : UserControl
         _shapeRect = rect;
         SetBox(_preview, rect);
         _preview.Bounds = Inflate(rect, _preview.Padding);
+    }
+
+    private void BeginBlur(Point point)
+    {
+        // На экране показываем только контур области: сам снимок ещё не сделан,
+        // поэтому настоящее размытие применяется при композитинге после захвата.
+        var rectangle = new Rectangle
+        {
+            Stroke = CreateFrozenBrush(BlurAccent),
+            StrokeThickness = BlurBorderThickness,
+            StrokeDashArray = new DoubleCollection { 4, 3 },
+            Fill = CreateFrozenBrush(Color.FromArgb(0x1E, 0x3B, 0x82, 0xF6)),
+            IsHitTestVisible = false,
+        };
+
+        Canvas.SetLeft(rectangle, point.X);
+        Canvas.SetTop(rectangle, point.Y);
+        AnnotationLayer.Children.Add(rectangle);
+        _preview = new MarkupItem(rectangle, new Rect(point, point), 2, MarkupItemKind.Blur);
+    }
+
+    /// <summary>
+    /// Добавляет текст в слой. Вызывается оверлеем после ввода в <see cref="System.Windows.Controls.TextBox"/>.
+    /// </summary>
+    public void AddText(Point position, string text)
+    {
+        text = text?.Trim() ?? string.Empty;
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        var brush = CreateFrozenBrush(_color);
+        var label = new Border
+        {
+            Background = CreateFrozenBrush(Color.FromArgb(0x46, 0, 0, 0)),
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(4, 2, 4, 2),
+            IsHitTestVisible = false,
+            Child = new TextBlock
+            {
+                Text = text,
+                Foreground = brush,
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = TextFontSize,
+                FontWeight = FontWeights.SemiBold,
+            },
+        };
+
+        label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var size = label.DesiredSize;
+        var width = Width > 0 && !double.IsNaN(Width) ? Width : double.PositiveInfinity;
+        var height = Height > 0 && !double.IsNaN(Height) ? Height : double.PositiveInfinity;
+        var x = Math.Clamp(position.X, 0, Math.Max(0, width - size.Width));
+        var y = Math.Clamp(position.Y, 0, Math.Max(0, height - size.Height));
+
+        label.Width = size.Width;
+        label.Height = size.Height;
+        Canvas.SetLeft(label, x);
+        Canvas.SetTop(label, y);
+        AnnotationLayer.Children.Add(label);
+        Commit(new MarkupItem(label, new Rect(x, y, size.Width, size.Height), 2, MarkupItemKind.Text));
+    }
+
+    /// <summary>
+    /// Области размытия в DIP слоя: по ним координатор применяет размытие к снимку.
+    /// </summary>
+    public IReadOnlyList<Rect> GetBlurRegions()
+    {
+        var regions = new List<Rect>();
+
+        foreach (var item in _items)
+        {
+            if (item.Kind == MarkupItemKind.Blur)
+            {
+                regions.Add(GetBox(item));
+            }
+        }
+
+        return regions;
     }
 
     private void BeginArrow(Point point)
@@ -729,7 +872,7 @@ public partial class QuickMarkupLayer : UserControl
 
     private static bool IsEditable(MarkupItem item) =>
         item.Kind is MarkupItemKind.Line or MarkupItemKind.Rectangle
-            or MarkupItemKind.Ellipse or MarkupItemKind.Arrow;
+            or MarkupItemKind.Ellipse or MarkupItemKind.Arrow or MarkupItemKind.Blur;
 
     private void SelectItem(MarkupItem item)
     {
@@ -950,6 +1093,7 @@ public partial class QuickMarkupLayer : UserControl
     {
         MarkupItemKind.Arrow => thickness + 8,
         MarkupItemKind.Pen or MarkupItemKind.Highlighter => thickness / 2 + 2,
+        MarkupItemKind.Blur or MarkupItemKind.Text => 2,
         MarkupItemKind.Number => 2,
         _ => thickness + 2,
     };

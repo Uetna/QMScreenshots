@@ -97,6 +97,10 @@
             </Border>
         </Canvas>
 
+        <!-- Редактор текста живёт над разметкой и получает клавиатурный ввод,
+             пока пользователь вводит подпись. -->
+        <Canvas x:Name="TextEditLayer" />
+
         <Canvas x:Name="PanelCanvas">
             <local:CaptureToolbar x:Name="Toolbar" Visibility="Collapsed" />
         </Canvas>
