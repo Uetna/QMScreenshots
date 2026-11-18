@@ -280,7 +280,7 @@
                 <ToggleButton x:Name="ModeWindow"
                               Style="{StaticResource OverlayToggle}"
                               Click="OnModeClick"
-                              ToolTip="Окно">
+                              ToolTip="Окно: клик по окну строит рамку захвата">
                     <Path Style="{StaticResource OverlayIconPath}" Data="{StaticResource IconWindow}" />
                 </ToggleButton>
                 <ToggleButton x:Name="ModeFullScreen"

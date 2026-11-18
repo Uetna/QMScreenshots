@@ -149,23 +149,22 @@ public sealed class ScreenshotCoordinator
 
             // Окно не снимается сразу: оверлей получает готовую рамку по его контуру,
             // и пользователь продолжает обычный захват области с разметкой и действиями.
-            if (WindowRegionSelector is not null)
+            if (WindowRegionSelector is null)
             {
-                var selection = await WindowRegionSelector(window);
-                if (selection is null)
-                {
-                    AppLogger.Info("Выбор области для активного окна отменён.");
-                    return;
-                }
-
-                var selected = await CaptureSelectionAsync(selection);
-                selected = ApplySelectionPostProcessing(selected, selection);
-                await ApplyActionAsync(selected, selection.Action, $"Окно: {window.Title}");
+                ReportError("Интерактивный выбор окна не настроен.", null);
                 return;
             }
 
-            var image = await _capture.CaptureWindowAsync(window.Handle);
-            await CompleteCaptureAsync(image, $"Окно: {window.Title}");
+            var selection = await WindowRegionSelector(window);
+            if (selection is null)
+            {
+                AppLogger.Info("Выбор области для активного окна отменён.");
+                return;
+            }
+
+            var selected = await CaptureSelectionAsync(selection);
+            selected = ApplySelectionPostProcessing(selected, selection);
+            await ApplyActionAsync(selected, selection.Action, $"Окно: {window.Title}");
         }
         catch (CaptureException ex)
         {
@@ -187,11 +186,6 @@ public sealed class ScreenshotCoordinator
 
     private async Task<CapturedImage> CaptureSelectionAsync(RegionSelectionResult selection)
     {
-        if (selection is { IsWindowSnap: true, WindowHandle: not 0 })
-        {
-            return await _capture.CaptureWindowAsync(selection.WindowHandle);
-        }
-
         // Дожидаемся кадра композитора, в котором оверлей уже скрыт.
         await CompositionWaiter.WaitForDesktopUpdateAsync();
         return await _capture.CaptureRegionAsync(selection.Monitor, selection.Region);

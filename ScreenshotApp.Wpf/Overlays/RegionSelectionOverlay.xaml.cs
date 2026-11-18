@@ -20,6 +20,9 @@ public partial class RegionSelectionOverlay : Window
     private const int SwpShowWindow = 0x0040;
     private const int SwpNoActivate = 0x0010;
     private const int SwpFrameChanged = 0x0020;
+    private const int SwpNoMove = 0x0002;
+    private const int SwpNoSize = 0x0001;
+    private const int SwpAsyncWindowPos = 0x4000;
     private const int GwlStyle = -16;
     private const int GwlExStyle = -20;
     private const long WsCaption = 0x00C00000L;
@@ -297,6 +300,11 @@ public partial class RegionSelectionOverlay : Window
         }
 
         UpdateChrome();
+
+        if (mode == SelectionMode.Window)
+        {
+            ShowHint("Кликните по нужному окну");
+        }
     }
 
     private void ApplyWindowBounds()
@@ -875,6 +883,21 @@ public partial class RegionSelectionOverlay : Window
         UpdateMarkupHistory();
     }
 
+    internal void ApplyTestWindow(WindowInfo window)
+    {
+        ApplyMode(SelectionMode.Window);
+
+        if (!SelectWindowForArea(window))
+        {
+            throw new InvalidOperationException("Окно не превратилось в рамку захвата области.");
+        }
+
+        if (_mode != SelectionMode.Rectangle || _selectionRect.IsEmpty)
+        {
+            throw new InvalidOperationException("После выбора окна оверлей не перешёл в режим области.");
+        }
+    }
+
     internal CapturedImage? RenderTestMarkup() =>
         MarkupLayer.RenderMarkup(Monitor, ToPhysicalRect(GetFreeformAwareSelection()));
 
@@ -957,13 +980,75 @@ public partial class RegionSelectionOverlay : Window
     {
         EnsureWindowUnderCursor(force: true, point);
 
-        if (_windowUnderCursor is { CanBeCaptured: true })
+        if (!SelectWindowForArea(_windowUnderCursor))
         {
-            Finish(CaptureAction.Capture);
+            _drag = DragKind.None;
+            ShowHint("Под курсором нет окна для захвата");
+        }
+    }
+
+    /// <summary>
+    /// Окно под курсором поднимается над остальными окнами и превращается в обычную
+    /// рамку захвата области: дальше работают разметка, изменение размера и действия панели.
+    /// </summary>
+    private bool SelectWindowForArea(WindowInfo? window)
+    {
+        if (window is not { CanBeCaptured: true } || window.IsShellWindow)
+        {
+            return false;
+        }
+
+        var local = ToLocalRect(window.Bounds);
+        if (local.IsEmpty)
+        {
+            return false;
+        }
+
+        RaiseWindowAboveOthers(window.Handle);
+
+        // Переключаемся на «Прямоугольник»: окно больше не снимается отдельным путём,
+        // а участвует в том же конвейере, что и выделенная область.
+        ApplyMode(SelectionMode.Rectangle);
+        _selectionRect = local;
+        _windowUnderCursor = null;
+        WindowHighlight.Visibility = Visibility.Collapsed;
+        _active = true;
+        SuppressToolbar(false);
+        UpdateChrome();
+        ShowHint("Окно выбрано · Enter — захват");
+        return true;
+    }
+
+    private void RaiseWindowAboveOthers(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero)
+        {
             return;
         }
 
-        _drag = DragKind.None;
+        // HWND_TOP поднимает выбранное окно над остальными, не забирая фокус.
+        SetWindowPos(
+            handle,
+            IntPtr.Zero,
+            0,
+            0,
+            0,
+            0,
+            SwpNoMove | SwpNoSize | SwpNoActivate | SwpAsyncWindowPos);
+
+        // Оверлей обязан остаться выше: выбранное окно может само быть topmost.
+        var overlay = new WindowInteropHelper(this).Handle;
+        if (overlay != IntPtr.Zero)
+        {
+            SetWindowPos(
+                overlay,
+                HwndTopmost,
+                0,
+                0,
+                0,
+                0,
+                SwpNoMove | SwpNoSize | SwpNoActivate);
+        }
     }
 
     private void BeginFreeform(Point point)
@@ -1810,13 +1895,26 @@ public partial class RegionSelectionOverlay : Window
             return;
         }
 
+        if (_mode == SelectionMode.Window)
+        {
+            if (_windowUnderCursor is not { CanBeCaptured: true })
+            {
+                EnsureWindowUnderCursor(force: true);
+            }
+
+            if (!SelectWindowForArea(_windowUnderCursor))
+            {
+                ShowHint("Под курсором нет окна для захвата");
+                return;
+            }
+        }
+
         CommitText();
 
         if (!TryBuildResult(action, out var result))
         {
             ShowHint(_mode switch
             {
-                SelectionMode.Window => "Под курсором нет окна для захвата",
                 SelectionMode.Freeform => "Нарисуйте замкнутую область",
                 _ => "Выделение слишком мало",
             });
@@ -1831,23 +1929,6 @@ public partial class RegionSelectionOverlay : Window
     private bool TryBuildResult(CaptureAction action, out RegionSelectionResult result)
     {
         result = null!;
-
-        if (_mode == SelectionMode.Window)
-        {
-            var window = _windowUnderCursor;
-            if (window is null || !window.CanBeCaptured)
-            {
-                return false;
-            }
-
-            result = new RegionSelectionResult(
-                Monitor,
-                window.Bounds,
-                true,
-                window.Handle,
-                action);
-            return true;
-        }
 
         IReadOnlyList<PixelPoint>? polygon = null;
         PixelRect region;
@@ -1894,8 +1975,6 @@ public partial class RegionSelectionOverlay : Window
         result = new RegionSelectionResult(
             Monitor,
             region,
-            false,
-            default,
             action,
             polygon,
             markup,

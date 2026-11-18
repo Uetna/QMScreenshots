@@ -177,6 +177,40 @@ internal static class UiSelfTest
                     $"Разметка не изменила пиксели после композитинга (непрозрачных пикселей: {opaque}).");
             }
 
+            var windowFrame = new PixelRect(
+                selection.X + selection.Width / 8,
+                selection.Y + selection.Height / 8,
+                Math.Max(32, selection.Width / 3),
+                Math.Max(32, selection.Height / 3));
+
+            overlay.ApplyTestWindow(new WindowInfo(
+                new IntPtr(1),
+                "Self-test window",
+                "SelfTestWindow",
+                windowFrame,
+                0,
+                true,
+                false));
+            overlay.ApplyTestStroke(QuickMarkupTool.Pen);
+
+            var windowResult = overlay.BuildResultForTest(CaptureAction.Capture)
+                ?? throw new InvalidOperationException("Окно не превратилось в результат захвата области.");
+
+            if (Math.Abs(windowResult.Region.X - windowFrame.X) > 2
+                || Math.Abs(windowResult.Region.Y - windowFrame.Y) > 2
+                || Math.Abs(windowResult.Region.Width - windowFrame.Width) > 2
+                || Math.Abs(windowResult.Region.Height - windowFrame.Height) > 2)
+            {
+                throw new InvalidOperationException(
+                    $"Рамка окна {windowFrame} не совпала с областью {windowResult.Region}.");
+            }
+
+            if (windowResult.MarkupOverlay is null)
+            {
+                throw new InvalidOperationException("После выбора окна разметка недоступна.");
+            }
+
+            report.Add($"window-pick: OK ({windowResult.Region})");
             report.Add("markup-tools: OK (линия, прямоугольник, овал, стрелка, номер, перо, маркер, ластик, текст, размытие)");
             report.Add($"overlay: OK ({monitor}), markup {markup.Width}x{markup.Height}, blur {built.BlurRegions.Count}");
         }
@@ -211,7 +245,7 @@ internal static class UiSelfTest
             var result = overlay.BuildResultForTest(CaptureAction.Capture)
                 ?? throw new InvalidOperationException("Оверлей не собрал результат произвольной формы.");
 
-            if (result.FreeformPolygon is null || result.IsWindowSnap)
+            if (result.FreeformPolygon is null)
             {
                 throw new InvalidOperationException("Результат произвольной формы не содержит контур.");
             }

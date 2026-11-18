@@ -9,8 +9,6 @@ namespace ScreenshotApp.Wpf.Overlays;
 public sealed record RegionSelectionResult(
     MonitorInfo Monitor,
     PixelRect Region,
-    bool IsWindowSnap,
-    IntPtr WindowHandle = default,
     CaptureAction Action = CaptureAction.Capture,
     IReadOnlyList<PixelPoint>? FreeformPolygon = null,
     CapturedImage? MarkupOverlay = null,
