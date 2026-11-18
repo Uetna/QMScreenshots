@@ -60,6 +60,7 @@ public partial class RegionSelectionOverlay : Window
     private readonly List<Point> _freeformPoints = new();
     private TextBox? _textBox;
     private bool _textCommitting;
+    private bool _editingExistingText;
     private PixelRect _initialSelection = PixelRect.Empty;
     private bool _toolbarUserPosition;
     private Point _toolbarDragOrigin;
@@ -210,9 +211,21 @@ public partial class RegionSelectionOverlay : Window
         };
         Toolbar.ColorChanged += (_, color) => MarkupLayer.SetColor(color);
         Toolbar.ThicknessChanged += (_, thickness) => MarkupLayer.SetThickness(thickness);
-        Toolbar.UndoRequested += (_, _) => MarkupLayer.Undo();
-        Toolbar.RedoRequested += (_, _) => MarkupLayer.Redo();
-        Toolbar.ClearRequested += (_, _) => MarkupLayer.Clear();
+        Toolbar.UndoRequested += (_, _) =>
+        {
+            CommitText();
+            MarkupLayer.Undo();
+        };
+        Toolbar.RedoRequested += (_, _) =>
+        {
+            CommitText();
+            MarkupLayer.Redo();
+        };
+        Toolbar.ClearRequested += (_, _) =>
+        {
+            CancelText();
+            MarkupLayer.Clear();
+        };
         MarkupLayer.HistoryChanged += (_, _) => UpdateMarkupHistory();
     }
 
@@ -400,7 +413,29 @@ public partial class RegionSelectionOverlay : Window
         _selectionBeforeDrag = _selectionRect;
         _dragged = false;
 
+        // Двойной клик по готовому тексту важнее ручек: он всегда открывает редактор,
+        // даже если попал на ручку перемещения внутри подписи.
+        if (e.ClickCount >= 2 && TryBeginExistingTextEdit(point))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        // Ручки уже выбранного элемента (в том числе поворота) имеют приоритет над
+        // созданием нового текста/номера и над рисованием.
+        if (TryBeginSelectedMarkupHandle(point))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (TryBeginTextEditing(point))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        if (TryBeginNumberSelection(point))
         {
             e.Handled = true;
             return;
@@ -459,7 +494,7 @@ public partial class RegionSelectionOverlay : Window
         switch (_drag)
         {
             case DragKind.Markup:
-                MarkupLayer.Update(point);
+                MarkupLayer.Update(point, Keyboard.Modifiers);
                 return;
 
             case DragKind.AnnotationEdit:
@@ -1226,6 +1261,35 @@ public partial class RegionSelectionOverlay : Window
         }
     }
 
+    private bool TryBeginExistingTextEdit(Point point)
+    {
+        if (!_markupEnabled
+            || _mode == SelectionMode.Window
+            || MarkupLayer.Tool != QuickMarkupTool.Text
+            || _selectionRect.IsEmpty
+            || !_selectionRect.Contains(point))
+        {
+            return false;
+        }
+
+        if (_mode == SelectionMode.Rectangle
+            && HitTestHandle(point) is not SelectionHandle.None and not SelectionHandle.Move)
+        {
+            return false;
+        }
+
+        if (!MarkupLayer.TryBeginTextEdit(point, out var text, out var bounds))
+        {
+            return false;
+        }
+
+        BeginTextEditing(
+            new Point(bounds.X, bounds.Y),
+            text,
+            isExisting: true);
+        return true;
+    }
+
     private bool TryBeginTextEditing(Point point)
     {
         if (!_markupEnabled || _mode == SelectionMode.Window || MarkupLayer.Tool != QuickMarkupTool.Text)
@@ -1244,13 +1308,81 @@ public partial class RegionSelectionOverlay : Window
             return false;
         }
 
+        if (MarkupLayer.HasTextAt(point))
+        {
+            // Одиночный клик выделяет готовый текст и даёт ручки перемещения/поворота.
+            if (MarkupLayer.TrySelectTextAt(point))
+            {
+                _drag = DragKind.AnnotationEdit;
+                CaptureMouse();
+                return true;
+            }
+
+            return false;
+        }
+
         BeginTextEditing(point);
         return true;
     }
 
-    private void BeginTextEditing(Point point)
+    private bool TryBeginSelectedMarkupHandle(Point point)
+    {
+        if (!_markupEnabled
+            || _mode == SelectionMode.Window
+            || MarkupLayer.Tool is QuickMarkupTool.None or QuickMarkupTool.Eraser
+            || _selectionRect.IsEmpty
+            || !_selectionRect.Contains(point))
+        {
+            return false;
+        }
+
+        if (_mode == SelectionMode.Rectangle
+            && HitTestHandle(point) is not SelectionHandle.None and not SelectionHandle.Move)
+        {
+            return false;
+        }
+
+        if (!MarkupLayer.TryBeginSelectedHandleEdit(point))
+        {
+            return false;
+        }
+
+        _drag = DragKind.AnnotationEdit;
+        CaptureMouse();
+        return true;
+    }
+
+    private bool TryBeginNumberSelection(Point point)
+    {
+        if (!_markupEnabled
+            || _mode == SelectionMode.Window
+            || MarkupLayer.Tool != QuickMarkupTool.Number
+            || _selectionRect.IsEmpty
+            || !_selectionRect.Contains(point))
+        {
+            return false;
+        }
+
+        if (_mode == SelectionMode.Rectangle
+            && HitTestHandle(point) is not SelectionHandle.None and not SelectionHandle.Move)
+        {
+            return false;
+        }
+
+        if (!MarkupLayer.TrySelectNumberAt(point))
+        {
+            return false;
+        }
+
+        _drag = DragKind.AnnotationEdit;
+        CaptureMouse();
+        return true;
+    }
+
+    private void BeginTextEditing(Point point, string initialText = "", bool isExisting = false)
     {
         CancelText();
+        _editingExistingText = isExisting;
 
         var brush = new SolidColorBrush(MarkupLayer.Color);
         brush.Freeze();
@@ -1277,6 +1409,13 @@ public partial class RegionSelectionOverlay : Window
 
         box.KeyDown += OnTextEditorKeyDown;
         box.LostFocus += OnTextEditorLostFocus;
+
+        if (!string.IsNullOrEmpty(initialText))
+        {
+            box.Text = initialText;
+            box.SelectAll();
+        }
+
         box.Focus();
         Keyboard.Focus(box);
     }
@@ -1316,6 +1455,8 @@ public partial class RegionSelectionOverlay : Window
         {
             var box = _textBox;
             _textBox = null;
+            var wasExisting = _editingExistingText;
+            _editingExistingText = false;
 
             box.KeyDown -= OnTextEditorKeyDown;
             box.LostFocus -= OnTextEditorLostFocus;
@@ -1325,7 +1466,11 @@ public partial class RegionSelectionOverlay : Window
             var top = Canvas.GetTop(box);
             TextEditLayer.Children.Remove(box);
 
-            if (!string.IsNullOrWhiteSpace(text))
+            if (wasExisting)
+            {
+                MarkupLayer.CommitTextEdit(text);
+            }
+            else if (!string.IsNullOrWhiteSpace(text))
             {
                 MarkupLayer.AddText(
                     new Point(double.IsNaN(left) ? 0 : left, double.IsNaN(top) ? 0 : top),
@@ -1358,6 +1503,12 @@ public partial class RegionSelectionOverlay : Window
             box.KeyDown -= OnTextEditorKeyDown;
             box.LostFocus -= OnTextEditorLostFocus;
             TextEditLayer.Children.Remove(box);
+
+            if (_editingExistingText)
+            {
+                _editingExistingText = false;
+                MarkupLayer.CancelTextEdit();
+            }
         }
         finally
         {
@@ -1439,7 +1590,7 @@ public partial class RegionSelectionOverlay : Window
         }
 
         _drag = DragKind.Markup;
-        MarkupLayer.Begin(point);
+        MarkupLayer.Begin(point, Keyboard.Modifiers);
         CaptureMouse();
         return true;
     }
@@ -1843,6 +1994,14 @@ public partial class RegionSelectionOverlay : Window
 
     private void UpdateCursor(Point point)
     {
+        if (_markupEnabled
+            && _mode != SelectionMode.Window
+            && MarkupLayer.TryGetHandleCursor(point, out var handleCursor))
+        {
+            Cursor = handleCursor;
+            return;
+        }
+
         if (_mode != SelectionMode.Window
             && MarkupLayer.Tool == QuickMarkupTool.Text
             && _selectionRect.Contains(point))

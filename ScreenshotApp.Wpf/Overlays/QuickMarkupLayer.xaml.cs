@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
 using ScreenshotApp.Core.Capture;
@@ -25,6 +26,9 @@ public partial class QuickMarkupLayer : UserControl
     private const double HighlighterOpacity = 0.35;
     private const double HandleSize = 9;
     private const double HandleHitRadius = 8;
+    private const double HandleVisualSize = 14;
+    private const double RotateHandleOffset = 26;
+    private const double MoveHandleOffset = 16;
     private const double TextFontSize = 20;
     private const double BlurBorderThickness = 1.5;
 
@@ -49,6 +53,10 @@ public partial class QuickMarkupLayer : UserControl
     private EditMode _editMode;
     private int _handleIndex;
     private Point _lastEditPoint;
+    private ModifierKeys _drawModifiers;
+    private MarkupItem? _textEditItem;
+    private double _rotationStartAngle;
+    private double _rotationInitialAngle;
 
     public QuickMarkupLayer()
     {
@@ -60,7 +68,17 @@ public partial class QuickMarkupLayer : UserControl
         None,
         Move,
         Handle,
+        Rotate,
     }
+
+    private enum HandleKind
+    {
+        Resize,
+        Rotate,
+        Move,
+    }
+
+    private readonly record struct MarkupHandle(Point Position, HandleKind Kind, int Index);
 
     public event EventHandler? HistoryChanged;
 
@@ -137,6 +155,7 @@ public partial class QuickMarkupLayer : UserControl
         _history.Clear();
         _historyIndex = 0;
         _nextNumber = 1;
+        _textEditItem = null;
         AnnotationLayer.Children.Clear();
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -158,6 +177,10 @@ public partial class QuickMarkupLayer : UserControl
         else if (entry is EraseEntry erase)
         {
             InsertItem(erase.Item, erase.Index);
+        }
+        else if (entry is TextEditEntry textEdit)
+        {
+            ApplyTextEdit(textEdit, textEdit.OldText, textEdit.OldWidth, textEdit.OldHeight);
         }
 
         HistoryChanged?.Invoke(this, EventArgs.Empty);
@@ -181,14 +204,37 @@ public partial class QuickMarkupLayer : UserControl
         {
             RemoveItem(erase.Item);
         }
+        else if (entry is TextEditEntry textEdit)
+        {
+            ApplyTextEdit(textEdit, textEdit.NewText, textEdit.NewWidth, textEdit.NewHeight);
+        }
 
         HistoryChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    public void Begin(Point point)
+    private void ApplyTextEdit(TextEditEntry entry, string text, double width, double height)
+    {
+        if (entry.Item.Element is not Border { Child: TextBlock block } border)
+        {
+            return;
+        }
+
+        block.Text = text;
+        border.Width = width;
+        border.Height = height;
+        UpdateItemBounds(entry.Item);
+
+        if (ReferenceEquals(_selected, entry.Item))
+        {
+            ShowHandles();
+        }
+    }
+
+    public void Begin(Point point, ModifierKeys modifiers = ModifierKeys.None)
     {
         Cancel();
 
+        _drawModifiers = modifiers;
         var clamped = Clamp(point);
         _start = clamped;
         _shapeRect = new Rect(clamped, clamped);
@@ -222,8 +268,9 @@ public partial class QuickMarkupLayer : UserControl
         }
     }
 
-    public void Update(Point point)
+    public void Update(Point point, ModifierKeys modifiers = ModifierKeys.None)
     {
+        _drawModifiers = modifiers;
         var clamped = Clamp(point);
 
         if (_erasing)
@@ -320,36 +367,98 @@ public partial class QuickMarkupLayer : UserControl
     }
 
     /// <summary>
+    /// Пытается схватить ручку уже выбранного элемента (без его тела).
+    /// Нужен для текста/номера, которые выбираются отдельными инструментами.
+    /// </summary>
+    public bool TryBeginSelectedHandleEdit(Point point) =>
+        _selected is { } selected && TryBeginItemEdit(selected, point, includeBody: false);
+
+    /// <summary>Подбирает курсор для ручки выбранного элемента.</summary>
+    public bool TryGetHandleCursor(Point point, out Cursor cursor)
+    {
+        cursor = Cursors.Arrow;
+
+        if (_selected is not { } selected
+            || _tool is QuickMarkupTool.None or QuickMarkupTool.Eraser)
+        {
+            return false;
+        }
+
+        foreach (var handle in GetHandles(selected))
+        {
+            if (Distance(point, handle.Position) > HandleHitRadius)
+            {
+                continue;
+            }
+
+            cursor = handle.Kind == HandleKind.Rotate ? Cursors.Hand : Cursors.SizeAll;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Пытается начать редактирование уже нарисованного элемента: ручка выбранного
     /// элемента или его тело. Возвращает <c>false</c>, если точка не попала в элемент.
     /// </summary>
     public bool TryBeginEdit(Point point)
     {
-        if (_selected is { } selected && IsEditable(selected))
+        if (_selected is { } selected && TryBeginItemEdit(selected, point, includeBody: true))
         {
-            var handles = GetHandlePoints(selected);
-
-            for (var index = 0; index < handles.Count; index++)
-            {
-                if (Distance(point, handles[index]) <= HandleHitRadius)
-                {
-                    _editMode = EditMode.Handle;
-                    _handleIndex = index;
-                    _lastEditPoint = point;
-                    return true;
-                }
-            }
+            return true;
         }
 
         for (var index = _items.Count - 1; index >= 0; index--)
         {
             var item = _items[index];
-            if (!IsEditable(item) || !item.Bounds.Contains(point))
+            if (!CanSelect(item) || !item.Bounds.Contains(point))
             {
                 continue;
             }
 
             SelectItem(item);
+            _editMode = EditMode.Move;
+            _lastEditPoint = point;
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool TryBeginItemEdit(MarkupItem item, Point point, bool includeBody)
+    {
+        foreach (var handle in GetHandles(item))
+        {
+            if (Distance(point, handle.Position) > HandleHitRadius)
+            {
+                continue;
+            }
+
+            _lastEditPoint = point;
+
+            switch (handle.Kind)
+            {
+                case HandleKind.Rotate:
+                    _editMode = EditMode.Rotate;
+                    BeginRotation(item, point);
+                    break;
+
+                case HandleKind.Move:
+                    _editMode = EditMode.Move;
+                    break;
+
+                default:
+                    _editMode = EditMode.Handle;
+                    _handleIndex = handle.Index;
+                    break;
+            }
+
+            return true;
+        }
+
+        if (includeBody && item.Bounds.Contains(point))
+        {
             _editMode = EditMode.Move;
             _lastEditPoint = point;
             return true;
@@ -377,6 +486,12 @@ public partial class QuickMarkupLayer : UserControl
 
             MoveItem(_selected, delta);
             _lastEditPoint = clamped;
+        }
+        else if (_editMode == EditMode.Rotate)
+        {
+            var center = GetRotationCenterScreen(_selected);
+            var angle = Math.Atan2(clamped.Y - center.Y, clamped.X - center.X) * 180.0 / Math.PI;
+            ApplyRotation(_selected, _rotationInitialAngle + angle - _rotationStartAngle);
         }
         else
         {
@@ -601,10 +716,52 @@ public partial class QuickMarkupLayer : UserControl
             return;
         }
 
-        var rect = NormalizeRect(_start, point);
+        var rect = _tool is QuickMarkupTool.Rectangle or QuickMarkupTool.Ellipse
+            ? BuildConstrainedRect(_start, point, _drawModifiers)
+            : NormalizeRect(_start, point);
         _shapeRect = rect;
         SetBox(_preview, rect);
         _preview.Bounds = Inflate(rect, _preview.Padding);
+    }
+
+    /// <summary>
+    /// Ограничения при рисовании прямоугольника/овала:
+    /// Ctrl — равные стороны от угла (квадрат/круг), Shift — симметрично от первой точки
+    /// (она становится центром), Ctrl+Shift — равные стороны вокруг первой точки.
+    /// </summary>
+    internal static Rect BuildConstrainedRect(Point start, Point point, ModifierKeys modifiers)
+    {
+        var control = (modifiers & ModifierKeys.Control) != 0;
+        var shift = (modifiers & ModifierKeys.Shift) != 0;
+        var dx = point.X - start.X;
+        var dy = point.Y - start.Y;
+
+        if (control && shift)
+        {
+            var radius = Math.Sqrt(dx * dx + dy * dy);
+            return new Rect(start.X - radius, start.Y - radius, radius * 2, radius * 2);
+        }
+
+        if (control)
+        {
+            var size = Math.Max(Math.Abs(dx), Math.Abs(dy));
+            return new Rect(
+                dx < 0 ? start.X - size : start.X,
+                dy < 0 ? start.Y - size : start.Y,
+                size,
+                size);
+        }
+
+        if (shift)
+        {
+            return new Rect(
+                start.X - Math.Abs(dx),
+                start.Y - Math.Abs(dy),
+                Math.Abs(dx) * 2,
+                Math.Abs(dy) * 2);
+        }
+
+        return NormalizeRect(start, point);
     }
 
     private void BeginBlur(Point point)
@@ -669,6 +826,109 @@ public partial class QuickMarkupLayer : UserControl
         Commit(new MarkupItem(label, new Rect(x, y, size.Width, size.Height), 2, MarkupItemKind.Text));
     }
 
+    public bool HasTextAt(Point point) => FindTopmost(MarkupItemKind.Text, point) is not null;
+
+    /// <summary>Выделяет существующий текст для перемещения; возвращает false, если текста нет.</summary>
+    public bool TrySelectTextAt(Point point) => TrySelectItem(MarkupItemKind.Text, point);
+
+    /// <summary>Выделяет существующий номер для перемещения.</summary>
+    public bool TrySelectNumberAt(Point point) => TrySelectItem(MarkupItemKind.Number, point);
+
+    /// <summary>
+    /// Готовит редактирование существующего текста: отдаёт его строку и прямоугольник,
+    /// чтобы оверлей открыл поле ввода на месте объекта.
+    /// </summary>
+    public bool TryBeginTextEdit(Point point, out string text, out Rect bounds)
+    {
+        text = string.Empty;
+        bounds = Rect.Empty;
+
+        if (FindTopmost(MarkupItemKind.Text, point) is not { Element: Border { Child: TextBlock block } border } item)
+        {
+            return false;
+        }
+
+        _textEditItem = item;
+        SelectItem(item);
+        text = block.Text;
+        bounds = GetBox(item);
+        return true;
+    }
+
+    /// <summary>Фиксирует изменённый текст в том же объекте и добавляет шаг истории.</summary>
+    public void CommitTextEdit(string text)
+    {
+        if (_textEditItem is not { Element: Border { Child: TextBlock block } border } item)
+        {
+            return;
+        }
+
+        _textEditItem = null;
+        var trimmed = text?.Trim() ?? string.Empty;
+
+        // Пустая строка не удаляет объект: проще отменить правку, чем потерять подпись.
+        if (trimmed.Length == 0 || string.Equals(trimmed, block.Text, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var oldText = block.Text;
+        var oldWidth = border.Width;
+        var oldHeight = border.Height;
+
+        // Снимаем явные размеры, иначе Measure вернёт старую ширину/высоту.
+        border.Width = double.NaN;
+        border.Height = double.NaN;
+        block.Text = trimmed;
+        border.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        border.Width = Math.Max(1, border.DesiredSize.Width);
+        border.Height = Math.Max(1, border.DesiredSize.Height);
+        UpdateItemBounds(item);
+
+        AppendHistory(new TextEditEntry(
+            item,
+            oldText,
+            trimmed,
+            oldWidth,
+            oldHeight,
+            border.Width,
+            border.Height));
+
+        if (ReferenceEquals(_selected, item))
+        {
+            ShowHandles();
+        }
+    }
+
+    public void CancelTextEdit() => _textEditItem = null;
+
+    private MarkupItem? FindTopmost(MarkupItemKind kind, Point point)
+    {
+        for (var index = _items.Count - 1; index >= 0; index--)
+        {
+            var item = _items[index];
+            if (item.Kind == kind && item.Bounds.Contains(point))
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
+
+    private bool TrySelectItem(MarkupItemKind kind, Point point)
+    {
+        if (FindTopmost(kind, point) is not { } item)
+        {
+            return false;
+        }
+
+        SelectItem(item);
+        _editMode = EditMode.Move;
+        _lastEditPoint = point;
+        return true;
+    }
+
     /// <summary>
     /// Области размытия в DIP слоя: по ним координатор применяет размытие к снимку.
     /// </summary>
@@ -685,6 +945,42 @@ public partial class QuickMarkupLayer : UserControl
         }
 
         return regions;
+    }
+
+    internal static Rect BuildConstrainedRectForTest(Point start, Point point, ModifierKeys modifiers) =>
+        BuildConstrainedRect(start, point, modifiers);
+
+    internal IReadOnlyList<string> SelectedHandleKindsForTest
+    {
+        get
+        {
+            if (_selected is null)
+            {
+                return Array.Empty<string>();
+            }
+
+            var kinds = new List<string>();
+            foreach (var handle in GetHandles(_selected))
+            {
+                kinds.Add(handle.Kind.ToString());
+            }
+
+            return kinds;
+        }
+    }
+
+    internal double SelectedRotationForTest => _selected?.Rotation ?? double.NaN;
+
+    internal void RotateSelectedForTest(double angle)
+    {
+        if (_selected is null)
+        {
+            throw new InvalidOperationException("Нет выбранного элемента для поворота.");
+        }
+
+        ApplyRotation(_selected, angle);
+        UpdateItemBounds(_selected);
+        ShowHandles();
     }
 
     private void BeginArrow(Point point)
@@ -874,6 +1170,29 @@ public partial class QuickMarkupLayer : UserControl
         item.Kind is MarkupItemKind.Line or MarkupItemKind.Rectangle
             or MarkupItemKind.Ellipse or MarkupItemKind.Arrow or MarkupItemKind.Blur;
 
+    private static bool IsResizable(MarkupItem item) =>
+        item.Kind is MarkupItemKind.Line or MarkupItemKind.Rectangle
+            or MarkupItemKind.Ellipse or MarkupItemKind.Arrow or MarkupItemKind.Blur;
+
+    private static bool IsRotatable(MarkupItem item) =>
+        item.Kind is MarkupItemKind.Line or MarkupItemKind.Rectangle
+            or MarkupItemKind.Ellipse or MarkupItemKind.Arrow
+            or MarkupItemKind.Pen or MarkupItemKind.Highlighter or MarkupItemKind.Text;
+
+    private static bool HasMoveHandle(MarkupItem item) =>
+        item.Kind is MarkupItemKind.Text or MarkupItemKind.Number;
+
+    private bool CanSelect(MarkupItem item) => item.Kind switch
+    {
+        MarkupItemKind.Text => _tool == QuickMarkupTool.Text,
+        MarkupItemKind.Number => _tool == QuickMarkupTool.Number,
+        MarkupItemKind.Pen or MarkupItemKind.Highlighter => _tool is QuickMarkupTool.Pen
+            or QuickMarkupTool.Highlighter or QuickMarkupTool.Line
+            or QuickMarkupTool.Rectangle or QuickMarkupTool.Ellipse
+            or QuickMarkupTool.Arrow or QuickMarkupTool.Blur,
+        _ => IsEditable(item),
+    };
+
     private void SelectItem(MarkupItem item)
     {
         _selected = item;
@@ -892,52 +1211,316 @@ public partial class QuickMarkupLayer : UserControl
     {
         HandleLayer.Children.Clear();
 
-        if (_selected is null || !IsEditable(_selected))
+        if (_selected is null)
         {
             return;
         }
 
-        foreach (var point in GetHandlePoints(_selected))
+        var handles = GetHandles(_selected);
+        DrawRotateConnector(_selected, handles);
+
+        foreach (var handle in handles)
         {
-            var dot = new Ellipse
+            FrameworkElement visual = handle.Kind switch
             {
-                Width = HandleSize,
-                Height = HandleSize,
-                Fill = Brushes.White,
-                Stroke = HandleStroke,
-                StrokeThickness = 1,
-                IsHitTestVisible = false,
+                HandleKind.Rotate => CreateRotateHandleVisual(),
+                HandleKind.Move => CreateMoveHandleVisual(),
+                _ => CreateResizeHandleVisual(),
             };
 
-            Canvas.SetLeft(dot, point.X - HandleSize / 2);
-            Canvas.SetTop(dot, point.Y - HandleSize / 2);
-            HandleLayer.Children.Add(dot);
+            Canvas.SetLeft(visual, handle.Position.X - visual.Width / 2);
+            Canvas.SetTop(visual, handle.Position.Y - visual.Height / 2);
+            HandleLayer.Children.Add(visual);
         }
     }
 
-    private List<Point> GetHandlePoints(MarkupItem item)
+    private void DrawRotateConnector(MarkupItem item, IReadOnlyList<MarkupHandle> handles)
+    {
+        var index = -1;
+
+        for (var i = 0; i < handles.Count; i++)
+        {
+            if (handles[i].Kind == HandleKind.Rotate)
+            {
+                index = i;
+                break;
+            }
+        }
+
+        if (index < 0)
+        {
+            return;
+        }
+
+        var box = GetBaseBox(item);
+        var center = CenterOf(box);
+        var top = RotatePoint(new Point(center.X, box.Top), center, item.Rotation);
+        var rotate = handles[index].Position;
+
+        HandleLayer.Children.Add(new Line
+        {
+            X1 = top.X,
+            Y1 = top.Y,
+            X2 = rotate.X,
+            Y2 = rotate.Y,
+            Stroke = HandleStroke,
+            StrokeThickness = 1,
+            IsHitTestVisible = false,
+        });
+    }
+
+    private static FrameworkElement CreateResizeHandleVisual() =>
+        new Ellipse
+        {
+            Width = HandleSize,
+            Height = HandleSize,
+            Fill = Brushes.White,
+            Stroke = HandleStroke,
+            StrokeThickness = 1,
+            IsHitTestVisible = false,
+        };
+
+    private static FrameworkElement CreateRotateHandleVisual()
+    {
+        var grid = new Grid
+        {
+            Width = HandleVisualSize,
+            Height = HandleVisualSize,
+            IsHitTestVisible = false,
+        };
+
+        grid.Children.Add(new Ellipse
+        {
+            Fill = Brushes.White,
+            Stroke = HandleStroke,
+            StrokeThickness = 1,
+        });
+
+        grid.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M2,5 A4,4 0 1 1 4,8.5 M2,2 L2,5 L5,5"),
+            Stroke = HandleStroke,
+            StrokeThickness = 1.2,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            Width = 9,
+            Height = 9,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        return grid;
+    }
+
+    private static FrameworkElement CreateMoveHandleVisual()
+    {
+        var grid = new Grid
+        {
+            Width = HandleVisualSize,
+            Height = HandleVisualSize,
+            IsHitTestVisible = false,
+        };
+
+        grid.Children.Add(new Ellipse
+        {
+            Fill = Brushes.White,
+            Stroke = HandleStroke,
+            StrokeThickness = 1,
+        });
+
+        grid.Children.Add(new Path
+        {
+            Data = Geometry.Parse("M7,2 L7,12 M2,7 L12,7 M7,2 L5,4 M7,2 L9,4 M7,12 L5,10 M7,12 L9,10 M2,7 L4,5 M2,7 L4,9 M12,7 L10,5 M12,7 L10,9"),
+            Stroke = HandleStroke,
+            StrokeThickness = 1.1,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            Width = 10,
+            Height = 10,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        return grid;
+    }
+
+    private List<MarkupHandle> GetHandles(MarkupItem item)
+    {
+        var handles = new List<MarkupHandle>();
+        var box = GetBaseBox(item);
+        var center = CenterOf(box);
+
+        if (IsResizable(item))
+        {
+            if (item.Kind is MarkupItemKind.Line or MarkupItemKind.Arrow)
+            {
+                var (start, end) = GetEndpoints(item);
+                handles.Add(new MarkupHandle(RotatePoint(start, center, item.Rotation), HandleKind.Resize, 0));
+                handles.Add(new MarkupHandle(RotatePoint(end, center, item.Rotation), HandleKind.Resize, 1));
+            }
+            else
+            {
+                var midX = box.Left + box.Width / 2;
+                var midY = box.Top + box.Height / 2;
+                var points = new[]
+                {
+                    new Point(box.Left, box.Top),
+                    new Point(midX, box.Top),
+                    new Point(box.Right, box.Top),
+                    new Point(box.Right, midY),
+                    new Point(box.Right, box.Bottom),
+                    new Point(midX, box.Bottom),
+                    new Point(box.Left, box.Bottom),
+                    new Point(box.Left, midY),
+                };
+
+                for (var index = 0; index < points.Length; index++)
+                {
+                    handles.Add(new MarkupHandle(
+                        RotatePoint(points[index], center, item.Rotation),
+                        HandleKind.Resize,
+                        index));
+                }
+            }
+        }
+
+        if (IsRotatable(item))
+        {
+            var anchor = new Point(center.X, box.Top - RotateHandleOffset);
+            handles.Add(new MarkupHandle(
+                ClampHandle(RotatePoint(anchor, center, item.Rotation)),
+                HandleKind.Rotate,
+                -1));
+        }
+
+        if (HasMoveHandle(item))
+        {
+            var anchor = item.Kind == MarkupItemKind.Number
+                ? new Point(center.X, box.Top - MoveHandleOffset)
+                : new Point(box.Left + MoveHandleOffset, box.Top + MoveHandleOffset);
+
+            handles.Add(new MarkupHandle(
+                ClampHandle(RotatePoint(anchor, center, item.Rotation)),
+                HandleKind.Move,
+                -2));
+        }
+
+        return handles;
+    }
+
+    private Point ClampHandle(Point point)
+    {
+        var bounds = Clip is RectangleGeometry geometry && !geometry.Rect.IsEmpty
+            ? geometry.Rect
+            : new Rect(0, 0, Width, Height);
+        var margin = HandleVisualSize / 2;
+
+        return new Point(
+            Math.Clamp(point.X, bounds.Left + margin, Math.Max(bounds.Left + margin, bounds.Right - margin)),
+            Math.Clamp(point.Y, bounds.Top + margin, Math.Max(bounds.Top + margin, bounds.Bottom - margin)));
+    }
+
+    private Rect GetBaseBox(MarkupItem item)
     {
         if (item.Kind is MarkupItemKind.Line or MarkupItemKind.Arrow)
         {
             var (start, end) = GetEndpoints(item);
-            return new List<Point> { start, end };
+            return new Rect(start, end);
         }
 
-        var rect = GetBox(item);
-        var midX = rect.Left + rect.Width / 2;
-        var midY = rect.Top + rect.Height / 2;
-
-        return new List<Point>
+        if (item.Kind is MarkupItemKind.Pen or MarkupItemKind.Highlighter
+            && item.Element is Polyline polyline)
         {
-            new(rect.Left, rect.Top),
-            new(midX, rect.Top),
-            new(rect.Right, rect.Top),
-            new(rect.Right, midY),
-            new(rect.Right, rect.Bottom),
-            new(midX, rect.Bottom),
-            new(rect.Left, rect.Bottom),
-            new(rect.Left, midY),
-        };
+            return BoundsOf(polyline.Points);
+        }
+
+        return GetBox(item);
+    }
+
+    private void BeginRotation(MarkupItem item, Point point)
+    {
+        var center = GetRotationCenterScreen(item);
+        _rotationInitialAngle = item.Rotation;
+        _rotationStartAngle = Math.Atan2(point.Y - center.Y, point.X - center.X) * 180.0 / Math.PI;
+    }
+
+    private void ApplyRotation(MarkupItem item, double angle)
+    {
+        item.Rotation = NormalizeAngle(angle);
+
+        if (Math.Abs(item.Rotation) < 0.001)
+        {
+            item.Element.RenderTransform = Transform.Identity;
+            return;
+        }
+
+        var center = GetRotationCenterLocal(item);
+        item.Element.RenderTransform = new RotateTransform(item.Rotation, center.X, center.Y);
+    }
+
+    private Point GetRotationCenterLocal(MarkupItem item)
+    {
+        if (item.Kind is MarkupItemKind.Line or MarkupItemKind.Arrow)
+        {
+            var (start, end) = GetEndpoints(item);
+            return new Point((start.X + end.X) / 2, (start.Y + end.Y) / 2);
+        }
+
+        if (item.Kind is MarkupItemKind.Pen or MarkupItemKind.Highlighter
+            && item.Element is Polyline polyline)
+        {
+            return CenterOf(BoundsOf(polyline.Points));
+        }
+
+        return new Point(item.Element.Width / 2, item.Element.Height / 2);
+    }
+
+    private Point GetRotationCenterScreen(MarkupItem item) => CenterOf(GetBaseBox(item));
+
+    private static Point CenterOf(Rect rect) =>
+        new(rect.Left + rect.Width / 2, rect.Top + rect.Height / 2);
+
+    private static Point RotatePoint(Point point, Point center, double angle)
+    {
+        if (Math.Abs(angle) < 0.001)
+        {
+            return point;
+        }
+
+        var radians = angle * Math.PI / 180.0;
+        var cos = Math.Cos(radians);
+        var sin = Math.Sin(radians);
+        var dx = point.X - center.X;
+        var dy = point.Y - center.Y;
+        return new Point(center.X + dx * cos - dy * sin, center.Y + dx * sin + dy * cos);
+    }
+
+    private static Rect RotateBounds(Rect rect, Point center, double angle)
+    {
+        if (Math.Abs(angle) < 0.001 || rect.IsEmpty)
+        {
+            return rect;
+        }
+
+        var topLeft = RotatePoint(new Point(rect.Left, rect.Top), center, angle);
+        var topRight = RotatePoint(new Point(rect.Right, rect.Top), center, angle);
+        var bottomRight = RotatePoint(new Point(rect.Right, rect.Bottom), center, angle);
+        var bottomLeft = RotatePoint(new Point(rect.Left, rect.Bottom), center, angle);
+
+        var left = Math.Min(Math.Min(topLeft.X, topRight.X), Math.Min(bottomLeft.X, bottomRight.X));
+        var top = Math.Min(Math.Min(topLeft.Y, topRight.Y), Math.Min(bottomLeft.Y, bottomRight.Y));
+        var right = Math.Max(Math.Max(topLeft.X, topRight.X), Math.Max(bottomLeft.X, bottomRight.X));
+        var bottom = Math.Max(Math.Max(topLeft.Y, topRight.Y), Math.Max(bottomLeft.Y, bottomRight.Y));
+
+        return new Rect(left, top, right - left, bottom - top);
+    }
+
+    private static double NormalizeAngle(double angle)
+    {
+        angle %= 360;
+        return angle < 0 ? angle + 360 : angle;
     }
 
     private void MoveItem(MarkupItem item, Vector delta)
@@ -949,6 +1532,17 @@ public partial class QuickMarkupLayer : UserControl
             return;
         }
 
+        if (item.Kind is MarkupItemKind.Pen or MarkupItemKind.Highlighter
+            && item.Element is Polyline polyline)
+        {
+            for (var index = 0; index < polyline.Points.Count; index++)
+            {
+                polyline.Points[index] = Clamp(polyline.Points[index] + delta);
+            }
+
+            return;
+        }
+
         var rect = GetBox(item);
         var x = Math.Clamp(rect.X + delta.X, 0, Math.Max(0, Width - rect.Width));
         var y = Math.Clamp(rect.Y + delta.Y, 0, Math.Max(0, Height - rect.Height));
@@ -957,17 +1551,20 @@ public partial class QuickMarkupLayer : UserControl
 
     private void ResizeItem(MarkupItem item, int handleIndex, Point point)
     {
+        var center = GetRotationCenterScreen(item);
+        var localPoint = RotatePoint(point, center, -item.Rotation);
+
         if (item.Kind is MarkupItemKind.Line or MarkupItemKind.Arrow)
         {
             var (start, end) = GetEndpoints(item);
 
             if (handleIndex == 0)
             {
-                start = point;
+                start = localPoint;
             }
             else
             {
-                end = point;
+                end = localPoint;
             }
 
             SetEndpoints(item, start, end);
@@ -983,32 +1580,32 @@ public partial class QuickMarkupLayer : UserControl
         switch (handleIndex)
         {
             case 0:
-                left = point.X;
-                top = point.Y;
+                left = localPoint.X;
+                top = localPoint.Y;
                 break;
             case 1:
-                top = point.Y;
+                top = localPoint.Y;
                 break;
             case 2:
-                right = point.X;
-                top = point.Y;
+                right = localPoint.X;
+                top = localPoint.Y;
                 break;
             case 3:
-                right = point.X;
+                right = localPoint.X;
                 break;
             case 4:
-                right = point.X;
-                bottom = point.Y;
+                right = localPoint.X;
+                bottom = localPoint.Y;
                 break;
             case 5:
-                bottom = point.Y;
+                bottom = localPoint.Y;
                 break;
             case 6:
-                left = point.X;
-                bottom = point.Y;
+                left = localPoint.X;
+                bottom = localPoint.Y;
                 break;
             default:
-                left = point.X;
+                left = localPoint.X;
                 break;
         }
 
@@ -1020,14 +1617,19 @@ public partial class QuickMarkupLayer : UserControl
 
     private void UpdateItemBounds(MarkupItem item)
     {
-        if (item.Kind is MarkupItemKind.Line or MarkupItemKind.Arrow)
-        {
-            var (start, end) = GetEndpoints(item);
-            item.Bounds = Inflate(new Rect(start, end), item.Padding);
-            return;
-        }
+        var baseBox = GetBaseBox(item);
+        var padded = Inflate(baseBox, item.Padding);
 
-        item.Bounds = Inflate(GetBox(item), item.Padding);
+        if (Math.Abs(item.Rotation) > 0.001)
+        {
+            ApplyRotation(item, item.Rotation);
+            var center = GetRotationCenterScreen(item);
+            item.Bounds = RotateBounds(padded, center, item.Rotation);
+        }
+        else
+        {
+            item.Bounds = padded;
+        }
     }
 
     /// <summary>
@@ -1304,6 +1906,8 @@ public partial class QuickMarkupLayer : UserControl
 
         public double Padding { get; set; }
 
+        public double Rotation { get; set; }
+
         public MarkupItemKind Kind { get; }
     }
 
@@ -1312,4 +1916,13 @@ public partial class QuickMarkupLayer : UserControl
     private sealed record AddEntry(MarkupItem Item) : HistoryEntry;
 
     private sealed record EraseEntry(MarkupItem Item, int Index) : HistoryEntry;
+
+    private sealed record TextEditEntry(
+        MarkupItem Item,
+        string OldText,
+        string NewText,
+        double OldWidth,
+        double OldHeight,
+        double NewWidth,
+        double NewHeight) : HistoryEntry;
 }

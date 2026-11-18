@@ -1,5 +1,6 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using ScreenshotApp.Core.Capture;
@@ -224,6 +225,148 @@ internal static class UiSelfTest
             }
 
             report.Add($"toolbar-drag: OK ({toolbarBefore.X:0},{toolbarBefore.Y:0} -> {toolbarAfter.X:0},{toolbarAfter.Y:0})");
+
+            var ctrlRect = QuickMarkupLayer.BuildConstrainedRectForTest(
+                new Point(100, 100),
+                new Point(180, 140),
+                ModifierKeys.Control);
+
+            if (Math.Abs(ctrlRect.Width - ctrlRect.Height) > 0.01)
+            {
+                throw new InvalidOperationException($"Ctrl не дал квадрат: {ctrlRect}.");
+            }
+
+            var shiftRect = QuickMarkupLayer.BuildConstrainedRectForTest(
+                new Point(100, 100),
+                new Point(180, 140),
+                ModifierKeys.Shift);
+
+            if (Math.Abs(shiftRect.Left + shiftRect.Width / 2 - 100) > 0.01
+                || Math.Abs(shiftRect.Top + shiftRect.Height / 2 - 100) > 0.01)
+            {
+                throw new InvalidOperationException($"Shift не построил фигуру от центра: {shiftRect}.");
+            }
+
+            var centeredRect = QuickMarkupLayer.BuildConstrainedRectForTest(
+                new Point(100, 100),
+                new Point(180, 140),
+                ModifierKeys.Control | ModifierKeys.Shift);
+
+            if (Math.Abs(centeredRect.Width - centeredRect.Height) > 0.01
+                || Math.Abs(centeredRect.Left + centeredRect.Width / 2 - 100) > 0.01
+                || Math.Abs(centeredRect.Top + centeredRect.Height / 2 - 100) > 0.01)
+            {
+                throw new InvalidOperationException($"Ctrl+Shift не дал круг от центра: {centeredRect}.");
+            }
+
+            var textPoint = new Point(
+                windowFrame.X / monitor.ScaleX + 20,
+                windowFrame.Y / monitor.ScaleY + 16);
+            overlay.MarkupLayer.SetTool(QuickMarkupTool.Text);
+            overlay.MarkupLayer.AddText(textPoint, "Тест");
+
+            if (!overlay.MarkupLayer.TrySelectTextAt(new Point(textPoint.X + 5, textPoint.Y + 5)))
+            {
+                throw new InvalidOperationException("Не удалось выделить текстовый объект.");
+            }
+
+            var textHandles = overlay.MarkupLayer.SelectedHandleKindsForTest;
+            if (!textHandles.Contains("Move") || !textHandles.Contains("Rotate"))
+            {
+                throw new InvalidOperationException(
+                    $"У текста нет ручек перемещения/поворота: {string.Join(",", textHandles)}.");
+            }
+
+            if (!overlay.MarkupLayer.TryBeginTextEdit(
+                    new Point(textPoint.X + 5, textPoint.Y + 5),
+                    out var editedText,
+                    out _))
+            {
+                throw new InvalidOperationException("Двойной клик не открыл редактор текста.");
+            }
+
+            overlay.MarkupLayer.CommitTextEdit(editedText + " 2");
+            overlay.MarkupLayer.RotateSelectedForTest(30);
+
+            if (Math.Abs(overlay.MarkupLayer.SelectedRotationForTest - 30) > 0.01)
+            {
+                throw new InvalidOperationException("Текст не повернулся.");
+            }
+
+            overlay.MarkupLayer.SetTool(QuickMarkupTool.Number);
+            var numberPoint = new Point(
+                windowFrame.X / monitor.ScaleX + 110,
+                windowFrame.Y / monitor.ScaleY + 36);
+            overlay.MarkupLayer.Begin(numberPoint);
+            overlay.MarkupLayer.End();
+
+            if (!overlay.MarkupLayer.TrySelectNumberAt(numberPoint))
+            {
+                throw new InvalidOperationException("Не удалось выделить номер.");
+            }
+
+            var numberHandles = overlay.MarkupLayer.SelectedHandleKindsForTest;
+            if (!numberHandles.Contains("Move") || numberHandles.Contains("Rotate"))
+            {
+                throw new InvalidOperationException(
+                    $"У номера должны быть только ручки перемещения: {string.Join(",", numberHandles)}.");
+            }
+
+            overlay.MarkupLayer.SetTool(QuickMarkupTool.Rectangle);
+            var shapeStart = new Point(
+                windowFrame.X / monitor.ScaleX + 150,
+                windowFrame.Y / monitor.ScaleY + 70);
+            overlay.MarkupLayer.Begin(shapeStart);
+            overlay.MarkupLayer.Update(new Point(shapeStart.X + 90, shapeStart.Y + 50));
+            overlay.MarkupLayer.End();
+
+            var shapeHandles = overlay.MarkupLayer.SelectedHandleKindsForTest;
+            if (!shapeHandles.Contains("Resize") || !shapeHandles.Contains("Rotate"))
+            {
+                throw new InvalidOperationException(
+                    $"У прямоугольника нет ручек размера/поворота: {string.Join(",", shapeHandles)}.");
+            }
+
+            overlay.MarkupLayer.RotateSelectedForTest(45);
+
+            if (Math.Abs(overlay.MarkupLayer.SelectedRotationForTest - 45) > 0.01)
+            {
+                throw new InvalidOperationException("Прямоугольник не повернулся.");
+            }
+
+            overlay.MarkupLayer.SetTool(QuickMarkupTool.Pen);
+            overlay.MarkupLayer.Begin(new Point(
+                windowFrame.X / monitor.ScaleX + 20,
+                windowFrame.Y / monitor.ScaleY + 84));
+            overlay.MarkupLayer.Update(new Point(
+                windowFrame.X / monitor.ScaleX + 82,
+                windowFrame.Y / monitor.ScaleY + 90));
+            overlay.MarkupLayer.End();
+
+            if (!overlay.MarkupLayer.TryBeginEdit(new Point(
+                    windowFrame.X / monitor.ScaleX + 50,
+                    windowFrame.Y / monitor.ScaleY + 87)))
+            {
+                throw new InvalidOperationException("Не удалось выделить штрих пера.");
+            }
+
+            var penHandles = overlay.MarkupLayer.SelectedHandleKindsForTest;
+            if (!penHandles.Contains("Rotate") || penHandles.Contains("Resize"))
+            {
+                throw new InvalidOperationException(
+                    $"У штриха пера должна быть только ручка поворота: {string.Join(",", penHandles)}.");
+            }
+
+            overlay.MarkupLayer.RotateSelectedForTest(20);
+
+            if (Math.Abs(overlay.MarkupLayer.SelectedRotationForTest - 20) > 0.01)
+            {
+                throw new InvalidOperationException("Штрих пера не повернулся.");
+            }
+
+            RenderContent(overlay, Path.Combine(directory, "overlay-edit-handles.png"));
+            report.Add("edit-handles: OK (текст: move+rotate, номер: move, фигуры/перо: resize+rotate)");
+            report.Add("draw-modifiers: OK (Ctrl — равные стороны, Shift — от центра, Ctrl+Shift — круг от центра)");
             report.Add("markup-tools: OK (линия, прямоугольник, овал, стрелка, номер, перо, маркер, ластик, текст, размытие)");
             report.Add($"overlay: OK ({monitor}), markup {markup.Width}x{markup.Height}, blur {built.BlurRegions.Count}");
         }
