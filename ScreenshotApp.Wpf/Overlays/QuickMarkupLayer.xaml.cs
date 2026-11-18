@@ -976,6 +976,24 @@ public partial class QuickMarkupLayer : UserControl
 
     internal double SelectedRotationForTest => _selected?.Rotation ?? double.NaN;
 
+    internal Point? SelectedHandlePositionForTest(string kind)
+    {
+        if (_selected is null)
+        {
+            return null;
+        }
+
+        foreach (var handle in GetHandles(_selected))
+        {
+            if (string.Equals(handle.Kind.ToString(), kind, StringComparison.Ordinal))
+            {
+                return handle.Position;
+            }
+        }
+
+        return null;
+    }
+
     internal void RotateSelectedForTest(double angle)
     {
         if (_selected is null)
@@ -1325,33 +1343,36 @@ public partial class QuickMarkupLayer : UserControl
             }
         }
 
-        // Действия располагаются в начале элемента, у нижнего левого угла.
-        // Иконки идут в ряд: сначала перемещение, затем поворот.
-        var visual = item.Bounds.IsEmpty ? box : item.Bounds;
-        var clip = GetHandleBounds();
-        var clusterX = visual.Left + HandleVisualSize / 2;
-        var clusterY = visual.Bottom + HandleBottomGap + HandleVisualSize / 2;
+        // Действия привязаны к локальному нижнему левому углу элемента:
+        // при перемещении и повороте они остаются рядом с его начальной точкой.
+        var startAnchor = RotatePoint(new Point(box.Left, box.Bottom), center, item.Rotation);
+        var nextAnchor = RotatePoint(
+            new Point(box.Left + HandleVisualSize + HandleClusterGap, box.Bottom),
+            center,
+            item.Rotation);
 
-        // У нижней границы выделения разворачиваем ряд внутрь элемента,
-        // иначе иконки будут обрезаны клипом.
-        if (clusterY + HandleVisualSize / 2 > clip.Bottom)
-        {
-            clusterY = visual.Bottom - HandleBottomGap - HandleVisualSize / 2;
-        }
+        var clip = GetHandleBounds();
+        var offsetY = HandleBottomGap + HandleVisualSize / 2;
+        var belowBottom = startAnchor.Y + offsetY + HandleVisualSize / 2 > clip.Bottom;
+        var firstY = startAnchor.Y + (belowBottom ? -offsetY : offsetY);
+        var secondY = nextAnchor.Y + (belowBottom ? -offsetY : offsetY);
 
         if (HasMoveHandle(item))
         {
             handles.Add(new MarkupHandle(
-                ClampHandle(new Point(clusterX, clusterY)),
+                ClampHandle(new Point(startAnchor.X, firstY)),
                 HandleKind.Move,
                 -2));
-            clusterX += HandleVisualSize + HandleClusterGap;
         }
 
         if (IsRotatable(item))
         {
+            var anchor = HasMoveHandle(item)
+                ? new Point(nextAnchor.X, secondY)
+                : new Point(startAnchor.X, firstY);
+
             handles.Add(new MarkupHandle(
-                ClampHandle(new Point(clusterX, clusterY)),
+                ClampHandle(anchor),
                 HandleKind.Rotate,
                 -1));
         }

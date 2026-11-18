@@ -295,6 +295,29 @@ internal static class UiSelfTest
                 throw new InvalidOperationException("Текст не повернулся.");
             }
 
+            var moveHandleBefore = overlay.MarkupLayer.SelectedHandlePositionForTest("Move")
+                ?? throw new InvalidOperationException("У текста нет ручки перемещения.");
+
+            if (!overlay.MarkupLayer.TryBeginSelectedHandleEdit(moveHandleBefore))
+            {
+                throw new InvalidOperationException("Ручка перемещения не захватилась.");
+            }
+
+            overlay.MarkupLayer.UpdateEdit(new Point(moveHandleBefore.X + 20, moveHandleBefore.Y + 12));
+            overlay.MarkupLayer.EndEdit();
+
+            var moveHandleAfter = overlay.MarkupLayer.SelectedHandlePositionForTest("Move")
+                ?? throw new InvalidOperationException("Ручка перемещения исчезла после перемещения.");
+
+            if (Math.Abs(moveHandleAfter.X - moveHandleBefore.X - 20) > 1
+                || Math.Abs(moveHandleAfter.Y - moveHandleBefore.Y - 12) > 1)
+            {
+                throw new InvalidOperationException(
+                    $"Иконка не осталась у начальной точки: {moveHandleBefore} -> {moveHandleAfter}.");
+            }
+
+            report.Add("handle-follow: OK (ручка перемещения остаётся у начальной точки)");
+
             overlay.MarkupLayer.SetTool(QuickMarkupTool.Number);
             var numberPoint = new Point(
                 windowFrame.X / monitor.ScaleX + 110,
