@@ -80,6 +80,13 @@ internal static class UiSelfTest
             overlay.ApplyTestToolFlyout();
             RenderContent(overlay, Path.Combine(directory, "overlay-tools.png"));
 
+            overlay.ApplyTestToolFlyout();
+            RenderContent(overlay, Path.Combine(directory, "overlay-tools-again.png"));
+
+            overlay.ApplyTestCloseFlyout();
+            overlay.ApplyTestToolFlyout();
+            RenderContent(overlay, Path.Combine(directory, "overlay-tools-repeat.png"));
+
             overlay.ApplyTestColorFlyout();
             RenderContent(overlay, Path.Combine(directory, "overlay-colors.png"));
 
@@ -96,6 +103,11 @@ internal static class UiSelfTest
             overlay.ApplyTestStroke(QuickMarkupTool.Eraser);
             overlay.ApplyTestMarkup();
             RenderContent(overlay, Path.Combine(directory, "overlay-markup.png"));
+
+            overlay.ApplyTestThickness(24);
+            overlay.ApplyTestStroke(QuickMarkupTool.Arrow);
+            RenderContent(overlay, Path.Combine(directory, "overlay-thick.png"));
+            overlay.ApplyTestThickness(3);
 
             var markup = overlay.RenderTestMarkup()
                 ?? throw new InvalidOperationException("Разметка не отрендерена.");

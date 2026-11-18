@@ -376,12 +376,14 @@ public partial class CaptureToolbar : UserControl
 
         var slider = new Slider
         {
+            Style = (Style)FindResource("WinUiSlider"),
             Minimum = 1,
             Maximum = 24,
             Value = _thickness,
             Width = 150,
             IsSnapToTickEnabled = true,
             TickFrequency = 1,
+            IsMoveToPointEnabled = true,
             VerticalAlignment = VerticalAlignment.Center,
         };
 
@@ -490,11 +492,21 @@ public partial class CaptureToolbar : UserControl
     private void ShowFlyout(FrameworkElement anchor)
     {
         Flyout.Visibility = Visibility.Visible;
-        Flyout.UpdateLayout();
-        Flyout.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Flyout.Arrange(new Rect(Flyout.DesiredSize));
 
-        var size = Flyout.DesiredSize;
+        // После закрытия и повторного открытия DesiredSize может остаться от прошлого
+        // содержимого. Явно инвалидируем и прогоняем раскладку, затем берём ActualWidth/Height.
+        Flyout.InvalidateMeasure();
+        FlyoutItems.InvalidateMeasure();
+        FlyoutLayer.UpdateLayout();
+
+        var size = new Size(Flyout.ActualWidth, Flyout.ActualHeight);
+
+        if (size.Width <= 0 || size.Height <= 0)
+        {
+            Flyout.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            size = Flyout.DesiredSize;
+        }
+
         var origin = anchor.TranslatePoint(new Point(0, 0), Root);
         var maxLeft = Math.Max(0, ActualWidth - size.Width);
         var left = origin.X + anchor.ActualWidth / 2 - size.Width / 2;
@@ -508,6 +520,7 @@ public partial class CaptureToolbar : UserControl
 
         Canvas.SetLeft(Flyout, left);
         Canvas.SetTop(Flyout, top);
+        FlyoutLayer.UpdateLayout();
     }
 
     private void HideFlyout() => Flyout.Visibility = Visibility.Collapsed;

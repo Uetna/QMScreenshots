@@ -994,8 +994,12 @@ public partial class QuickMarkupLayer : UserControl
 
         var ux = dx / length;
         var uy = dy / length;
-        var headLength = Math.Clamp(length * 0.3, 12, 40);
-        var headWidth = headLength * 0.55;
+
+        // Остриё пропорционально толщине линии: толще линия — крупнее треугольник.
+        var thickness = Math.Clamp(line.StrokeThickness, 1, 24);
+        var proportional = Math.Clamp(thickness * 4.5, 12, 72);
+        var headLength = Math.Min(proportional, Math.Max(8, length * 0.8));
+        var headWidth = headLength * 0.62;
 
         var baseX = end.X - ux * headLength;
         var baseY = end.Y - uy * headLength;

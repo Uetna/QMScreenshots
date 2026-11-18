@@ -722,6 +722,12 @@ public partial class RegionSelectionOverlay : Window
         PrepareForRender();
     }
 
+    internal void ApplyTestThickness(double thickness)
+    {
+        Toolbar.SetThickness(thickness);
+        MarkupLayer.SetThickness(thickness);
+    }
+
     internal void ApplyTestStroke(QuickMarkupTool tool)
     {
         if (_selectionRect.IsEmpty)
@@ -814,6 +820,12 @@ public partial class RegionSelectionOverlay : Window
     {
         Toolbar.OpenToolsMenuForTest();
         UpdateChrome();
+        UpdateLayout();
+    }
+
+    internal void ApplyTestCloseFlyout()
+    {
+        Toolbar.CloseFlyouts();
         UpdateLayout();
     }
 
