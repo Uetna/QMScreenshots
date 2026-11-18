@@ -374,9 +374,13 @@ public partial class CaptureToolbar : UserControl
             Margin = new Thickness(8, 0, 0, 0),
         };
 
+        var accent = new SolidColorBrush(_color);
+        accent.Freeze();
+
         var slider = new Slider
         {
             Style = (Style)FindResource("WinUiSlider"),
+            Background = accent,
             Minimum = 1,
             Maximum = 24,
             Value = _thickness,

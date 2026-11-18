@@ -102,11 +102,21 @@ public partial class QuickMarkupLayer : UserControl
     public void SetColor(Color color)
     {
         _color = color;
+
+        if (_selected is { } selected && IsEditable(selected))
+        {
+            ApplyColor(selected, color);
+        }
     }
 
     public void SetThickness(double thickness)
     {
         _thickness = Math.Clamp(thickness, MinThickness, MaxThickness);
+
+        if (_selected is { } selected && IsEditable(selected))
+        {
+            ApplyThickness(selected, _thickness);
+        }
     }
 
     public void SetClip(Rect rect)
@@ -877,6 +887,73 @@ public partial class QuickMarkupLayer : UserControl
         item.Bounds = Inflate(GetBox(item), item.Padding);
     }
 
+    /// <summary>
+    /// Красит уже нарисованный элемент: линия/фигура — обводка, стрелка — линия и остриё.
+    /// </summary>
+    private static void ApplyColor(MarkupItem item, Color color)
+    {
+        var brush = CreateFrozenBrush(color);
+
+        switch (item.Kind)
+        {
+            case MarkupItemKind.Line:
+                ((Line)item.Element).Stroke = brush;
+                break;
+
+            case MarkupItemKind.Rectangle:
+            case MarkupItemKind.Ellipse:
+                ((Shape)item.Element).Stroke = brush;
+                break;
+
+            case MarkupItemKind.Arrow:
+                var container = (Canvas)item.Element;
+                ((Line)container.Children[0]).Stroke = brush;
+                ((Polygon)container.Children[1]).Fill = brush;
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Меняет толщину уже нарисованного элемента; у стрелки пересчитывается остриё.
+    /// </summary>
+    private void ApplyThickness(MarkupItem item, double thickness)
+    {
+        switch (item.Kind)
+        {
+            case MarkupItemKind.Line:
+                ((Line)item.Element).StrokeThickness = thickness;
+                break;
+
+            case MarkupItemKind.Rectangle:
+            case MarkupItemKind.Ellipse:
+                ((Shape)item.Element).StrokeThickness = thickness;
+                break;
+
+            case MarkupItemKind.Arrow:
+                var container = (Canvas)item.Element;
+                ((Line)container.Children[0]).StrokeThickness = thickness;
+                var (start, end) = GetEndpoints(item);
+                SetEndpoints(item, start, end);
+                break;
+        }
+
+        item.Padding = PaddingFor(item.Kind, thickness);
+        UpdateItemBounds(item);
+
+        if (ReferenceEquals(_selected, item))
+        {
+            ShowHandles();
+        }
+    }
+
+    private static double PaddingFor(MarkupItemKind kind, double thickness) => kind switch
+    {
+        MarkupItemKind.Arrow => thickness + 8,
+        MarkupItemKind.Pen or MarkupItemKind.Highlighter => thickness / 2 + 2,
+        MarkupItemKind.Number => 2,
+        _ => thickness + 2,
+    };
+
     private (Point Start, Point End) GetEndpoints(MarkupItem item)
     {
         if (item.Kind == MarkupItemKind.Line)
@@ -1081,7 +1158,7 @@ public partial class QuickMarkupLayer : UserControl
 
         public Rect Bounds { get; set; }
 
-        public double Padding { get; }
+        public double Padding { get; set; }
 
         public MarkupItemKind Kind { get; }
     }

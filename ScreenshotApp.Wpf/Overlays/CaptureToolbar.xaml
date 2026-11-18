@@ -116,6 +116,7 @@
         <Style x:Key="WinUiSlider" TargetType="Slider">
             <Setter Property="Height" Value="24" />
             <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{StaticResource OvAccent}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Slider">
@@ -131,12 +132,13 @@
                                 <Track.DecreaseRepeatButton>
                                     <RepeatButton Command="{x:Static Slider.DecreaseLarge}"
                                                   Focusable="False"
-                                                  IsTabStop="False">
+                                                  IsTabStop="False"
+                                                  Background="{TemplateBinding Background}">
                                         <RepeatButton.Template>
                                             <ControlTemplate TargetType="RepeatButton">
                                                 <Border Height="4"
                                                         CornerRadius="2"
-                                                        Background="{StaticResource OvAccent}"
+                                                        Background="{TemplateBinding Background}"
                                                         VerticalAlignment="Center" />
                                             </ControlTemplate>
                                         </RepeatButton.Template>
@@ -156,11 +158,14 @@
                                     </RepeatButton>
                                 </Track.IncreaseRepeatButton>
                                 <Track.Thumb>
-                                    <Thumb Width="18" Height="18" Cursor="Hand">
+                                    <Thumb Width="18"
+                                           Height="18"
+                                           Cursor="Hand"
+                                           Background="{TemplateBinding Background}">
                                         <Thumb.Template>
                                             <ControlTemplate TargetType="Thumb">
                                                 <Grid>
-                                                    <Ellipse Fill="{StaticResource OvAccent}"
+                                                    <Ellipse Fill="{TemplateBinding Background}"
                                                              Stroke="White"
                                                              StrokeThickness="2" />
                                                     <Ellipse Width="6"
