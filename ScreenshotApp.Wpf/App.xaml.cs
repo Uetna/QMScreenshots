@@ -206,7 +206,7 @@ public partial class App : Application
 
     private void RegisterHotkeys()
     {
-        if (_hotkeys is null || _settingsService is null)
+        if (_hotkeys is null || _settingsService is null || _settingsWindow is { IsVisible: true })
         {
             return;
         }
@@ -262,7 +262,17 @@ public partial class App : Application
         }
 
         _settingsWindow = new SettingsWindow(_settingsService, _exporter);
-        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Closed += (_, _) =>
+        {
+            _settingsWindow = null;
+            RegisterHotkeys();
+        };
+
+        // Пока настройки открыты, глобальные клавиши не должны запускать захват:
+        // иначе их невозможно спокойно переназначить.
+        _hotkeys?.Unregister(HotkeyRegionId);
+        _hotkeys?.Unregister(HotkeyWindowId);
+
         _settingsWindow.Show();
         _settingsWindow.Activate();
     }
@@ -434,6 +444,7 @@ public partial class App : Application
     {
         _regionSelection?.Cancel();
         _hotkeys?.Dispose();
+        _hotkeys = null;
         _tray?.Dispose();
         _captureService?.Dispose();
 

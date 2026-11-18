@@ -1,7 +1,6 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using Microsoft.Win32;
 using ScreenshotApp.Core;
 using ScreenshotApp.Core.Imaging;
@@ -38,8 +37,29 @@ public partial class SettingsWindow : Window
     {
         FolderBox.Text = settings.SaveFolder;
         TemplateBox.Text = settings.FileNameTemplate;
-        RegionHotkeyBox.Text = settings.HotkeyRegion;
-        WindowHotkeyBox.Text = settings.HotkeyWindow;
+
+        ApplyHotkeyToUi(
+            settings.HotkeyRegion,
+            "Ctrl+Shift+S",
+            RegionPrintScreenRadio,
+            RegionCustomRadio,
+            RegionCtrlCheck,
+            RegionShiftCheck,
+            RegionAltCheck,
+            RegionWinCheck,
+            RegionKeyBox);
+
+        ApplyHotkeyToUi(
+            settings.HotkeyWindow,
+            "Ctrl+Shift+A",
+            WindowPrintScreenRadio,
+            WindowCustomRadio,
+            WindowCtrlCheck,
+            WindowShiftCheck,
+            WindowAltCheck,
+            WindowWinCheck,
+            WindowKeyBox);
+
         QualitySlider.Value = settings.JpegQuality;
         QualityText.Text = settings.JpegQuality.ToString();
         HistoryLimitSlider.Value = settings.HistoryLimit;
@@ -49,6 +69,54 @@ public partial class SettingsWindow : Window
 
         FormatBox.SelectedIndex = settings.Format == ScreenshotFormat.Jpeg ? 1 : 0;
         UpdateQualityAvailability();
+        UpdateHotkeyPanels();
+    }
+
+    private static void ApplyHotkeyToUi(
+        string text,
+        string fallback,
+        RadioButton printScreenRadio,
+        RadioButton customRadio,
+        CheckBox ctrl,
+        CheckBox shift,
+        CheckBox alt,
+        CheckBox win,
+        TextBox keyBox)
+    {
+        if (!HotkeyDefinition.TryParse(text, out var hotkey)
+            && !HotkeyDefinition.TryParse(fallback, out hotkey))
+        {
+            hotkey = new HotkeyDefinition(HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x53);
+        }
+
+        if (hotkey.Modifiers == HotkeyModifiers.None && hotkey.VirtualKey == 0x2C)
+        {
+            printScreenRadio.IsChecked = true;
+            HotkeyDefinition.TryParse(fallback, out hotkey);
+        }
+        else
+        {
+            customRadio.IsChecked = true;
+        }
+
+        ctrl.IsChecked = hotkey.Modifiers.HasFlag(HotkeyModifiers.Control);
+        shift.IsChecked = hotkey.Modifiers.HasFlag(HotkeyModifiers.Shift);
+        alt.IsChecked = hotkey.Modifiers.HasFlag(HotkeyModifiers.Alt);
+        win.IsChecked = hotkey.Modifiers.HasFlag(HotkeyModifiers.Win);
+        keyBox.Text = HotkeyKeyNames.GetName(hotkey.VirtualKey);
+    }
+
+    private void OnHotkeyModeChanged(object sender, RoutedEventArgs e) => UpdateHotkeyPanels();
+
+    private void UpdateHotkeyPanels()
+    {
+        if (RegionCustomPanel is null || WindowCustomPanel is null)
+        {
+            return;
+        }
+
+        RegionCustomPanel.IsEnabled = RegionCustomRadio.IsChecked == true;
+        WindowCustomPanel.IsEnabled = WindowCustomRadio.IsChecked == true;
     }
 
     private void OnFormatChanged(object sender, SelectionChangedEventArgs e)
@@ -157,68 +225,6 @@ public partial class SettingsWindow : Window
 
     private void OnCancelClick(object sender, RoutedEventArgs e) => Close();
 
-    private void OnHotkeyBoxPreviewKeyDown(object sender, KeyEventArgs e)
-    {
-        if (sender is not TextBox box)
-        {
-            return;
-        }
-
-        var key = e.Key == Key.System ? e.SystemKey : e.Key;
-
-        if (key is Key.LeftCtrl or Key.RightCtrl
-            or Key.LeftShift or Key.RightShift
-            or Key.LeftAlt or Key.RightAlt
-            or Key.LWin or Key.RWin
-            or Key.Tab or Key.Escape)
-        {
-            return;
-        }
-
-        if (key is Key.Back or Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
-        {
-            box.Text = string.Empty;
-            e.Handled = true;
-            return;
-        }
-
-        var virtualKey = KeyInterop.VirtualKeyFromKey(key);
-        if (virtualKey == 0)
-        {
-            return;
-        }
-
-        var parts = new List<string>(5);
-        var modifiers = Keyboard.Modifiers;
-
-        if ((modifiers & ModifierKeys.Control) != 0)
-        {
-            parts.Add("Ctrl");
-        }
-
-        if ((modifiers & ModifierKeys.Shift) != 0)
-        {
-            parts.Add("Shift");
-        }
-
-        if ((modifiers & ModifierKeys.Alt) != 0)
-        {
-            parts.Add("Alt");
-        }
-
-        if ((modifiers & ModifierKeys.Windows) != 0)
-        {
-            parts.Add("Win");
-        }
-
-        parts.Add(HotkeyKeyNames.GetName((uint)virtualKey));
-
-        box.Text = string.Join("+", parts);
-        box.CaretIndex = box.Text.Length;
-        ErrorText.Visibility = Visibility.Collapsed;
-        e.Handled = true;
-    }
-
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
         var folder = FolderBox.Text.Trim();
@@ -245,15 +251,29 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        if (!HotkeyDefinition.TryParse(RegionHotkeyBox.Text, out var regionHotkey))
+        if (!TryBuildHotkey(
+                RegionPrintScreenRadio.IsChecked == true,
+                RegionCtrlCheck.IsChecked == true,
+                RegionShiftCheck.IsChecked == true,
+                RegionAltCheck.IsChecked == true,
+                RegionWinCheck.IsChecked == true,
+                RegionKeyBox.Text,
+                "захвата области",
+                out var regionHotkey))
         {
-            ShowError("Некорректная комбинация для захвата области. Пример: Ctrl+Shift+S.");
             return;
         }
 
-        if (!HotkeyDefinition.TryParse(WindowHotkeyBox.Text, out var windowHotkey))
+        if (!TryBuildHotkey(
+                WindowPrintScreenRadio.IsChecked == true,
+                WindowCtrlCheck.IsChecked == true,
+                WindowShiftCheck.IsChecked == true,
+                WindowAltCheck.IsChecked == true,
+                WindowWinCheck.IsChecked == true,
+                WindowKeyBox.Text,
+                "захвата окна",
+                out var windowHotkey))
         {
-            ShowError("Некорректная комбинация для захвата окна. Пример: Ctrl+Shift+A.");
             return;
         }
 
@@ -286,6 +306,68 @@ public partial class SettingsWindow : Window
             AppLogger.Error("Не удалось сохранить настройки.", ex);
             ShowError("Не удалось сохранить настройки: " + ex.Message);
         }
+    }
+
+    private bool TryBuildHotkey(
+        bool usePrintScreen,
+        bool ctrl,
+        bool shift,
+        bool alt,
+        bool win,
+        string keyText,
+        string label,
+        out HotkeyDefinition hotkey)
+    {
+        hotkey = default;
+
+        if (usePrintScreen)
+        {
+            hotkey = new HotkeyDefinition(HotkeyModifiers.None, 0x2C);
+            return true;
+        }
+
+        var key = keyText.Trim();
+        if (key.Length == 0)
+        {
+            ShowError($"Укажите клавишу для \"{label}\".");
+            return false;
+        }
+
+        var modifiers = HotkeyModifiers.None;
+        if (ctrl)
+        {
+            modifiers |= HotkeyModifiers.Control;
+        }
+
+        if (shift)
+        {
+            modifiers |= HotkeyModifiers.Shift;
+        }
+
+        if (alt)
+        {
+            modifiers |= HotkeyModifiers.Alt;
+        }
+
+        if (win)
+        {
+            modifiers |= HotkeyModifiers.Win;
+        }
+
+        if (modifiers == HotkeyModifiers.None)
+        {
+            ShowError($"Для \"{label}\" выберите модификатор или вариант Print Screen.");
+            return false;
+        }
+
+        if (!HotkeyKeyNames.TryGetVirtualKey(key, out var virtualKey))
+        {
+            ShowError($"Неизвестная клавиша для \"{label}\": {key}. Укажите, например, S или F12.");
+            return false;
+        }
+
+        hotkey = new HotkeyDefinition(modifiers, virtualKey);
+        return true;
     }
 
     private void ShowError(string message)

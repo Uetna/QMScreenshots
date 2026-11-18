@@ -76,26 +76,66 @@
 
                 <TextBlock Text="Горячие клавиши" Style="{StaticResource HeaderText}" Margin="0,0,0,10" />
 
-                <Grid Margin="0,0,0,14">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
+                <TextBlock Text="Захват области" Style="{StaticResource MutedText}" Margin="0,0,0,6" />
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <RadioButton x:Name="RegionPrintScreenRadio"
+                                 GroupName="RegionHotkeyMode"
+                                 Content="Print Screen"
+                                 Margin="0,0,18,0"
+                                 Checked="OnHotkeyModeChanged" />
+                    <RadioButton x:Name="RegionCustomRadio"
+                                 GroupName="RegionHotkeyMode"
+                                 Content="Своя комбинация"
+                                 Checked="OnHotkeyModeChanged" />
+                </StackPanel>
+                <WrapPanel x:Name="RegionCustomPanel" Margin="18,0,0,16">
+                    <CheckBox x:Name="RegionCtrlCheck" Content="Ctrl" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <CheckBox x:Name="RegionShiftCheck" Content="Shift" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <CheckBox x:Name="RegionAltCheck" Content="Alt" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <CheckBox x:Name="RegionWinCheck" Content="Win" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <TextBlock Text="+"
+                               Foreground="{StaticResource MutedTextBrush}"
+                               Margin="2,0,8,0"
+                               VerticalAlignment="Center" />
+                    <TextBox x:Name="RegionKeyBox"
+                             Width="56"
+                             MaxLength="12"
+                             VerticalContentAlignment="Center"
+                             ToolTip="Клавиша: S, F12 и т. п." />
+                </WrapPanel>
 
-                    <StackPanel Grid.Column="0" Margin="0,0,8,0">
-                        <TextBlock Text="Захват области" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                        <TextBox x:Name="RegionHotkeyBox" PreviewKeyDown="OnHotkeyBoxPreviewKeyDown" />
-                    </StackPanel>
-
-                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
-                        <TextBlock Text="Захват активного окна" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                        <TextBox x:Name="WindowHotkeyBox" PreviewKeyDown="OnHotkeyBoxPreviewKeyDown" />
-                    </StackPanel>
-                </Grid>
+                <TextBlock Text="Захват активного окна" Style="{StaticResource MutedText}" Margin="0,0,0,6" />
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                    <RadioButton x:Name="WindowPrintScreenRadio"
+                                 GroupName="WindowHotkeyMode"
+                                 Content="Print Screen"
+                                 Margin="0,0,18,0"
+                                 Checked="OnHotkeyModeChanged" />
+                    <RadioButton x:Name="WindowCustomRadio"
+                                 GroupName="WindowHotkeyMode"
+                                 Content="Своя комбинация"
+                                 Checked="OnHotkeyModeChanged" />
+                </StackPanel>
+                <WrapPanel x:Name="WindowCustomPanel" Margin="18,0,0,10">
+                    <CheckBox x:Name="WindowCtrlCheck" Content="Ctrl" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <CheckBox x:Name="WindowShiftCheck" Content="Shift" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <CheckBox x:Name="WindowAltCheck" Content="Alt" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <CheckBox x:Name="WindowWinCheck" Content="Win" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <TextBlock Text="+"
+                               Foreground="{StaticResource MutedTextBrush}"
+                               Margin="2,0,8,0"
+                               VerticalAlignment="Center" />
+                    <TextBox x:Name="WindowKeyBox"
+                             Width="56"
+                             MaxLength="12"
+                             VerticalContentAlignment="Center"
+                             ToolTip="Клавиша: A, F12 и т. п." />
+                </WrapPanel>
                 <TextBlock Style="{StaticResource MutedText}"
                            FontSize="11"
                            Margin="0,0,0,16"
-                           Text="Нажмите нужную комбинацию в поле или введите её вручную: Ctrl+Shift+S, PrintScreen (PrtSc). Модификаторы: Ctrl, Shift, Alt, Win. Backspace очищает поле. Изменения применяются после сохранения." />
+                           TextWrapping="Wrap"
+                           Text="Выберите Print Screen или свою комбинацию: отметьте модификаторы и укажите клавишу в поле (например, S или F12). Изменения применяются после сохранения." />
 
                 <Rectangle Height="1" Fill="{StaticResource BorderBrush}" Margin="0,0,0,16" />
 
