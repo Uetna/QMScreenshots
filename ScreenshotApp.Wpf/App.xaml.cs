@@ -47,13 +47,13 @@ public partial class App : Application
             return;
         }
 
-        AppLogger.Info("=== Запуск HD Screenshot ===");
+        AppLogger.Info("=== Запуск QM Screenshots ===");
 
         if (!AcquireSingleInstance())
         {
             MessageBox.Show(
-                "HD Screenshot уже запущен. Используйте иконку в системном трее.",
-                "HD Screenshot",
+                "QM Screenshots уже запущен. Используйте иконку в системном трее.",
+                "QM Screenshots",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
             Shutdown(0);
@@ -72,8 +72,8 @@ public partial class App : Application
         {
             AppLogger.Error("Не удалось инициализировать приложение.", ex);
             MessageBox.Show(
-                "Не удалось запустить HD Screenshot:" + Environment.NewLine + ex.Message,
-                "HD Screenshot",
+                "Не удалось запустить QM Screenshots:" + Environment.NewLine + ex.Message,
+                "QM Screenshots",
                 MessageBoxButton.OK,
                 MessageBoxImage.Error);
             Shutdown(1);
@@ -399,14 +399,14 @@ public partial class App : Application
             return;
         }
 
-        MessageBox.Show(message, "HD Screenshot", MessageBoxButton.OK, MessageBoxImage.Warning);
+        MessageBox.Show(message, "QM Screenshots", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     private bool AcquireSingleInstance()
     {
         try
         {
-            _instanceMutex = new Mutex(true, @"Local\HD_Screenshot_SingleInstance", out var createdNew);
+            _instanceMutex = new Mutex(true, @"Local\QM_Screenshots_SingleInstance", out var createdNew);
             if (createdNew)
             {
                 return true;

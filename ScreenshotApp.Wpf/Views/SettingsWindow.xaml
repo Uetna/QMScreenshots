@@ -1,7 +1,7 @@
 <Window x:Class="ScreenshotApp.Wpf.Views.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Настройки — HD Screenshot"
+        Title="Настройки — QM Screenshots"
         Width="620"
         Height="760"
         MinWidth="560"
@@ -84,18 +84,18 @@
 
                     <StackPanel Grid.Column="0" Margin="0,0,8,0">
                         <TextBlock Text="Захват области" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                        <TextBox x:Name="RegionHotkeyBox" />
+                        <TextBox x:Name="RegionHotkeyBox" PreviewKeyDown="OnHotkeyBoxPreviewKeyDown" />
                     </StackPanel>
 
                     <StackPanel Grid.Column="1" Margin="8,0,0,0">
                         <TextBlock Text="Захват активного окна" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
-                        <TextBox x:Name="WindowHotkeyBox" />
+                        <TextBox x:Name="WindowHotkeyBox" PreviewKeyDown="OnHotkeyBoxPreviewKeyDown" />
                     </StackPanel>
                 </Grid>
                 <TextBlock Style="{StaticResource MutedText}"
                            FontSize="11"
                            Margin="0,0,0,16"
-                           Text="Формат: Ctrl+Shift+S. Модификаторы: Ctrl, Shift, Alt, Win. Изменения применяются после сохранения." />
+                           Text="Нажмите нужную комбинацию в поле или введите её вручную: Ctrl+Shift+S, PrintScreen (PrtSc). Модификаторы: Ctrl, Shift, Alt, Win. Backspace очищает поле. Изменения применяются после сохранения." />
 
                 <Rectangle Height="1" Fill="{StaticResource BorderBrush}" Margin="0,0,0,16" />
 
@@ -118,7 +118,7 @@
                         Margin="0,16,0,4">
                     <TextBlock Foreground="#FFA9C4EC"
                                TextWrapping="Wrap"
-                               Text="Снимки остаются только на этом устройстве. HD Screenshot не выполняет сетевых запросов и не отправляет изображения в облако." />
+                               Text="Снимки остаются только на этом устройстве. QM Screenshots не выполняет сетевых запросов и не отправляет изображения в облако." />
                 </Border>
             </StackPanel>
         </ScrollViewer>

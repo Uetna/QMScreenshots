@@ -11,8 +11,10 @@
     <!-- Проект не использует рабочие нагрузки .NET; отключение резолвера исключает ложные ошибки MSB4014 при нескольких SDK. -->
     <MSBuildEnableWorkloadResolver>false</MSBuildEnableWorkloadResolver>
     <NeutralLanguage>ru</NeutralLanguage>
-    <Company>ScreenshotApp</Company>
-    <Product>HD Screenshot</Product>
+    <Company>QuickMode</Company>
+    <Product>QM Screenshots</Product>
+    <AssemblyTitle>QM Screenshots</AssemblyTitle>
+    <Description>QM Screenshots — скриншотер для Windows</Description>
     <Version>1.0.0</Version>
   </PropertyGroup>
 

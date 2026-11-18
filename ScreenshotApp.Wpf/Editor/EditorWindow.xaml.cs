@@ -37,7 +37,7 @@ public partial class EditorWindow : Window
         Canvas.Tool = ToolKind.Rectangle;
         RectangleTool.IsChecked = true;
 
-        Title = string.IsNullOrWhiteSpace(title) ? "HD Screenshot — редактор" : $"HD Screenshot — {title}";
+        Title = string.IsNullOrWhiteSpace(title) ? "QM Screenshots — редактор" : $"QM Screenshots — {title}";
         InfoText.Text = $"{image.Width} × {image.Height} px · DPI {image.DpiX}";
         ResizeToImage(image);
         UpdateHistoryButtons();
@@ -216,13 +216,13 @@ public partial class EditorWindow : Window
             }
             else if (!string.IsNullOrWhiteSpace(error))
             {
-                MessageBox.Show(error, "HD Screenshot", MessageBoxButton.OK, MessageBoxImage.Warning);
+                MessageBox.Show(error, "QM Screenshots", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
         }
         catch (Exception ex)
         {
             AppLogger.Error("Не удалось подготовить снимок для буфера обмена.", ex);
-            MessageBox.Show("Не удалось скопировать снимок: " + ex.Message, "HD Screenshot", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show("Не удалось скопировать снимок: " + ex.Message, "QM Screenshots", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 

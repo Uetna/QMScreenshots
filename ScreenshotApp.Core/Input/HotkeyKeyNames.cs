@@ -24,6 +24,8 @@ public static class HotkeyKeyNames
         ["Down"] = 0x28,
         ["PrintScreen"] = 0x2C,
         ["PrtSc"] = 0x2C,
+        ["PrtScr"] = 0x2C,
+        ["PrntScrn"] = 0x2C,
         ["Insert"] = 0x2D,
         ["Delete"] = 0x2E,
         ["Del"] = 0x2E,
@@ -80,6 +82,12 @@ public static class HotkeyKeyNames
 
     public static string GetName(uint virtualKey)
     {
+        // Клавиша Print Screen показывается привычным сокращением, а не полным именем.
+        if (virtualKey == 0x2C)
+        {
+            return "PrtSc";
+        }
+
         foreach (var pair in NamedKeys)
         {
             if (pair.Value == virtualKey)

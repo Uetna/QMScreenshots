@@ -11,6 +11,8 @@ public sealed class HotkeyDefinitionTests
     [InlineData("Alt+F12", HotkeyModifiers.Alt, 0x7Bu)]
     [InlineData("Win+Shift+A", HotkeyModifiers.Win | HotkeyModifiers.Shift, 0x41u)]
     [InlineData("PrintScreen", HotkeyModifiers.None, 0x2Cu)]
+    [InlineData("PrtSc", HotkeyModifiers.None, 0x2Cu)]
+    [InlineData("PrtScr", HotkeyModifiers.None, 0x2Cu)]
     [InlineData("Ctrl+Alt+1", HotkeyModifiers.Control | HotkeyModifiers.Alt, 0x31u)]
     public void TryParse_ParsesValidCombinations(string text, HotkeyModifiers modifiers, uint virtualKey)
     {
@@ -36,6 +38,16 @@ public sealed class HotkeyDefinitionTests
     {
         Assert.True(HotkeyDefinition.TryParse("ctrl+shift+s", out var hotkey));
         Assert.Equal("Ctrl+Shift+S", hotkey.ToString());
+    }
+
+    [Fact]
+    public void PrintScreen_IsDisplayedAsPrtSc()
+    {
+        var hotkey = new HotkeyDefinition(HotkeyModifiers.None, 0x2C);
+
+        Assert.Equal("PrtSc", hotkey.ToString());
+        Assert.True(HotkeyDefinition.TryParse(hotkey.ToString(), out var parsed));
+        Assert.Equal(hotkey, parsed);
     }
 
     [Fact]

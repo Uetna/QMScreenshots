@@ -25,7 +25,7 @@ public sealed class TrayIconService : IDisposable
     {
         _taskbarIcon = new TaskbarIcon
         {
-            ToolTipText = "HD Screenshot — Ctrl+Shift+S",
+            ToolTipText = "QM Screenshots — Ctrl+Shift+S",
             NoLeftClickDelay = true,
             IconSource = LoadIconSource(),
             ContextMenu = BuildMenu(captureRegion, captureWindow, openHistory, openSettings, openFolder, exit),
@@ -36,7 +36,7 @@ public sealed class TrayIconService : IDisposable
         AppLogger.Info("Иконка трея создана.");
     }
 
-    public void ShowInfo(string message) => Show("HD Screenshot", message, NotificationIcon.Info);
+    public void ShowInfo(string message) => Show("QM Screenshots", message, NotificationIcon.Info);
 
     private void Show(string title, string message, NotificationIcon icon)
     {
@@ -62,7 +62,7 @@ public sealed class TrayIconService : IDisposable
             _windowItem.InputGestureText = windowText;
         }
 
-        _taskbarIcon.ToolTipText = $"HD Screenshot — {regionText}";
+        _taskbarIcon.ToolTipText = $"QM Screenshots — {regionText}";
     }
 
     private ContextMenu BuildMenu(

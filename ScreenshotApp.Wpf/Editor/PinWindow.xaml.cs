@@ -65,7 +65,7 @@ public partial class PinWindow : Window
         }
         else if (!string.IsNullOrWhiteSpace(error))
         {
-            MessageBox.Show(error, "HD Screenshot", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(error, "QM Screenshots", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -79,7 +79,7 @@ public partial class PinWindow : Window
         catch (Exception ex)
         {
             AppLogger.Error("Не удалось сохранить закреплённый снимок.", ex);
-            MessageBox.Show("Не удалось сохранить снимок: " + ex.Message, "HD Screenshot", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show("Не удалось сохранить снимок: " + ex.Message, "QM Screenshots", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 

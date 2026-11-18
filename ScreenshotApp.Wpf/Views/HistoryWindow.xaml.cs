@@ -103,7 +103,7 @@ public partial class HistoryWindow : Window
 
         var answer = MessageBox.Show(
             "Удалить запись из истории? Сам файл останется на диске." + Environment.NewLine + item.FileName,
-            "HD Screenshot",
+            "QM Screenshots",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
 
@@ -117,7 +117,7 @@ public partial class HistoryWindow : Window
     {
         var answer = MessageBox.Show(
             "Очистить историю? Файлы снимков останутся на диске.",
-            "HD Screenshot",
+            "QM Screenshots",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
 

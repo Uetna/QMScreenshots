@@ -165,7 +165,7 @@ public sealed class ScreenshotCoordinator
 
             if (window.ProcessId == (uint)Environment.ProcessId)
             {
-                ReportError("Активно окно самого HD Screenshot. Переключитесь на нужное окно и повторите захват.", null);
+                ReportError("Активно окно самого QM Screenshots. Переключитесь на нужное окно и повторите захват.", null);
                 return;
             }
 

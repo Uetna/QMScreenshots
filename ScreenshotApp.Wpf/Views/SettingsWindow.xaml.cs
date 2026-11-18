@@ -1,6 +1,7 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using Microsoft.Win32;
 using ScreenshotApp.Core;
 using ScreenshotApp.Core.Imaging;
@@ -155,6 +156,68 @@ public partial class SettingsWindow : Window
     }
 
     private void OnCancelClick(object sender, RoutedEventArgs e) => Close();
+
+    private void OnHotkeyBoxPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox box)
+        {
+            return;
+        }
+
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if (key is Key.LeftCtrl or Key.RightCtrl
+            or Key.LeftShift or Key.RightShift
+            or Key.LeftAlt or Key.RightAlt
+            or Key.LWin or Key.RWin
+            or Key.Tab or Key.Escape)
+        {
+            return;
+        }
+
+        if (key is Key.Back or Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            box.Text = string.Empty;
+            e.Handled = true;
+            return;
+        }
+
+        var virtualKey = KeyInterop.VirtualKeyFromKey(key);
+        if (virtualKey == 0)
+        {
+            return;
+        }
+
+        var parts = new List<string>(5);
+        var modifiers = Keyboard.Modifiers;
+
+        if ((modifiers & ModifierKeys.Control) != 0)
+        {
+            parts.Add("Ctrl");
+        }
+
+        if ((modifiers & ModifierKeys.Shift) != 0)
+        {
+            parts.Add("Shift");
+        }
+
+        if ((modifiers & ModifierKeys.Alt) != 0)
+        {
+            parts.Add("Alt");
+        }
+
+        if ((modifiers & ModifierKeys.Windows) != 0)
+        {
+            parts.Add("Win");
+        }
+
+        parts.Add(HotkeyKeyNames.GetName((uint)virtualKey));
+
+        box.Text = string.Join("+", parts);
+        box.CaretIndex = box.Text.Length;
+        ErrorText.Visibility = Visibility.Collapsed;
+        e.Handled = true;
+    }
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
     {
