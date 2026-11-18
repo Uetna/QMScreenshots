@@ -300,7 +300,8 @@ public async Task<byte[]> ToPngBytesAsync(CanvasBitmap bitmap)
 ### 12.4. Осталось за рамками MVP
 
 - HDR/tone mapping, OCR, скроллинг-захват, шаблоны автоматических действий, захват окна по списку.
-- Автозапуск с Windows, глобальные профили экспорта, загрузка в облако (исключено по ТЗ).
+- Глобальные профили экспорта, загрузка в облако (исключено по ТЗ). Автозапуск с Windows закрыт
+  установщиком (§12.7).
 - Системный `GraphicsCapturePicker` как fallback не реализован: основной сценарий идёт через оверлей.
 
 ### 12.5. Как воспроизвести проверки
@@ -341,3 +342,26 @@ ScreenshotApp.Wpf\bin\Release\net8.0-windows10.0.19041.0\ScreenshotApp.Wpf.exe -
 
 Проверка после исправлений: сборка без предупреждений, **53 из 53** юнит-тестов, `--self-test` — все окна OK,
 `--capture-region 900×500` даёт ровно 900×500 px при DPI 120.
+
+### 12.7. Установщик QM Screenshots (2026-11-18)
+
+Добавлен MSI-установщик на WiX Toolset v5: `Installer/QMScreenshots.Installer.wixproj` и `Installer/Package.wxs`,
+сборка скриптом `Installer/build.ps1`.
+
+| Что | Реализация |
+|---|---|
+| Публикация приложения | Цель `PublishApplication` (`dotnet publish -r win-x64 --self-contained true`) перед упаковкой |
+| Состав пакета | `Files Include="**"` из `Installer/obj/publish`; `.pdb` исключены (477 файлов) |
+| Каталог установки | `%ProgramFiles%\QM Screenshots` (`ALLUSERS=1`, нужны права администратора) |
+| Ярлык | `ProgramMenuFolder\QM Screenshots\QM Screenshots` |
+| Автозагрузка | `HKLM\Software\Microsoft\Windows\CurrentVersion\Run` → `QMScreenshots = "[INSTALLFOLDER]ScreenshotApp.Wpf.exe"` |
+| Обновление/удаление | `MajorUpgrade` (`AllowSameVersionUpgrades`) + `RemoveFolder` |
+
+Проверено: `Installer\build.ps1` собирает пакет без предупреждений и ошибок; `Installer\bin\x64\Release\QMScreenshots.msi`
+содержит 477 файлов, запись автозагрузки в HKLM Run и ярлык с целевым exe; `dotnet build QMScreenshots.sln`
+по-прежнему собирает решение (проект установщика виден в решении, но исключён из конфигурации сборки).
+
+Отступления: `WixToolset.Sdk` резолвится из NuGet, поэтому сборка установщика требует
+`MSBuildEnableWorkloadResolver=false` (на этой машине резолвер рабочих нагрузок падает из-за рассогласования
+манифестов); скрипт выставляет переменную сам. Наборы WixUI (`Minimal`/`InstallDir`/…) требуют файла лицензии,
+поэтому собственный UI не подключался — MSI показывает стандартный индикатор прогресса.

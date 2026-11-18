@@ -9,6 +9,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ScreenshotApp.Wpf", "Screen
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ScreenshotApp.Core.Tests", "tests\ScreenshotApp.Core.Tests\ScreenshotApp.Core.Tests.csproj", "{D5F1A8B2-7C63-4D19-8E4A-1B2C3D4E5F03}"
 EndProject
+Project("{930C7802-8A8C-48F9-8165-68863BCCD9DD}") = "QMScreenshots.Installer", "Installer\QMScreenshots.Installer.wixproj", "{A4F2C6E8-1B93-4D27-9C5A-7E0B3F8D2A64}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -27,6 +29,8 @@ Global
 		{D5F1A8B2-7C63-4D19-8E4A-1B2C3D4E5F03}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{D5F1A8B2-7C63-4D19-8E4A-1B2C3D4E5F03}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{D5F1A8B2-7C63-4D19-8E4A-1B2C3D4E5F03}.Release|Any CPU.Build.0 = Release|Any CPU
+		{A4F2C6E8-1B93-4D27-9C5A-7E0B3F8D2A64}.Debug|Any CPU.ActiveCfg = Debug|x64
+		{A4F2C6E8-1B93-4D27-9C5A-7E0B3F8D2A64}.Release|Any CPU.ActiveCfg = Release|x64
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

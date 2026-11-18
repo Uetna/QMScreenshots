@@ -1,0 +1,20 @@
+<Project Sdk="WixToolset.Sdk/5.0.1">
+
+  <PropertyGroup>
+    <OutputName>QMScreenshots</OutputName>
+    <OutputType>Package</OutputType>
+    <Platform>x64</Platform>
+    <ProductVersion Condition="'$(ProductVersion)' == ''">$(Version)</ProductVersion>
+    <AppPublishDir>$(MSBuildThisFileDirectory)obj\publish\</AppPublishDir>
+    <DefineConstants>ProductVersion=$(ProductVersion);AppPublishDir=$(AppPublishDir);</DefineConstants>
+    <!-- Переустановка сборки с тем же номером версии допускается намеренно (см. MajorUpgrade),
+         поэтому предупреждение ICE61 о неуменьшаемой максимальной версии неактуально. -->
+    <SuppressIces>ICE61</SuppressIces>
+  </PropertyGroup>
+
+  <!-- Публикуем WPF-приложение перед компановкой пакета; на выходе — самодостаточная сборка win-x64. -->
+  <Target Name="PublishApplication" BeforeTargets="BeforeBuild">
+    <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\ScreenshotApp.Wpf\ScreenshotApp.Wpf.csproj&quot; -c $(Configuration) -r win-x64 --self-contained true -o &quot;$(AppPublishDir)&quot;" />
+  </Target>
+
+</Project>

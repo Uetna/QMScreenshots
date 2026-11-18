@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+
+  <!--
+    Установщик QM Screenshots.
+    Устанавливается для всех пользователей в %ProgramFiles%\QM Screenshots (нужны права администратора),
+    создаёт ярлык в меню «Пуск» и прописывает приложение в автозагрузку через HKLM\...\Run.
+  -->
+  <Package Name="QM Screenshots"
+           Manufacturer="QuickMode"
+           Version="$(var.ProductVersion)"
+           Language="1049"
+           UpgradeCode="7F3B2A61-9C4D-4E2A-8B6F-1D5C7A9E3B40"
+           Compressed="yes">
+
+    <SummaryInformation Manufacturer="QuickMode"
+                        Description="QM Screenshots — локальный скриншотер для Windows" />
+
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="Установлена более новая версия QM Screenshots." />
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon" SourceFile="..\ScreenshotApp.Wpf\Assets\app.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+
+    <!-- Целевая папка: Program Files, установка для всех пользователей. -->
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="QM Screenshots" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="AppMenuFolder" Name="QM Screenshots" />
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="QM Screenshots" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentRef Id="AutoStartComponent" />
+      <ComponentRef Id="StartMenuComponent" />
+    </Feature>
+
+    <!-- Файлы самодостаточной сборки win-x64, опубликованной перед сборкой пакета. -->
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER" Source="$(var.AppPublishDir)">
+      <Files Include="**">
+        <Exclude Files="**\*.pdb" />
+      </Files>
+    </ComponentGroup>
+
+    <!-- Автозагрузка: запись в HKEY_LOCAL_MACHINE\...\Run со ссылкой на установленный exe. -->
+    <Component Id="AutoStartComponent" Directory="INSTALLFOLDER" Guid="1B8E4C52-7A3D-4F91-B2E6-9C0D5A7F3E21">
+      <RegistryValue Id="AutoStartRun"
+                     Root="HKLM"
+                     Key="Software\Microsoft\Windows\CurrentVersion\Run"
+                     Name="QMScreenshots"
+                     Type="string"
+                     Value="&quot;[INSTALLFOLDER]ScreenshotApp.Wpf.exe&quot;"
+                     KeyPath="yes" />
+      <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+    </Component>
+
+    <!-- Ярлык в меню «Пуск». -->
+    <Component Id="StartMenuComponent" Directory="AppMenuFolder" Guid="9D2C7F14-5B8A-4C36-A1F9-6E3B0D8C4A57">
+      <Shortcut Id="StartMenuShortcut"
+                Name="QM Screenshots"
+                Description="Запустить QM Screenshots"
+                Target="[INSTALLFOLDER]ScreenshotApp.Wpf.exe"
+                WorkingDirectory="INSTALLFOLDER" />
+      <RegistryValue Id="StartMenuRegistry"
+                     Root="HKCU"
+                     Key="Software\QM Screenshots"
+                     Name="StartMenuShortcut"
+                     Type="integer"
+                     Value="1"
+                     KeyPath="yes" />
+      <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
+    </Component>
+
+  </Package>
+</Wix>

@@ -18,6 +18,31 @@ ScreenshotApp.Wpf\bin\Release\net8.0-windows10.0.19041.0\ScreenshotApp.Wpf.exe
 
 Приложение запускается в системном трее без главного окна. Для выхода используйте меню иконки трея.
 
+## Установщик
+
+MSI-пакет на WiX Toolset v5: проект `Installer\QMScreenshots.Installer.wixproj`. В сборку решения он не входит
+и собирается отдельно; перед упаковкой автоматически публикуется самодостаточная сборка приложения `win-x64`.
+
+```powershell
+Installer\build.ps1
+# либо вручную:
+dotnet build Installer\QMScreenshots.Installer.wixproj -c Release
+```
+
+Результат — `Installer\bin\x64\Release\QMScreenshots.msi`.
+
+Что делает установщик:
+
+- ставит приложение для всех пользователей в `%ProgramFiles%\QM Screenshots` (нужны права администратора);
+- создаёт ярлык «QM Screenshots» в меню «Пуск»;
+- прописывает автозагрузку: `HKLM\Software\Microsoft\Windows\CurrentVersion\Run`, значение
+  `QMScreenshots = "<папка установки>\ScreenshotApp.Wpf.exe"`;
+- при установке более новой версии удаляет предыдущую, а при удалении убирает файлы, ярлык и запись автозагрузки.
+
+WiX-проект исключён из сборки `QMScreenshots.sln`, а для разрешения `WixToolset.Sdk` из NuGet требуется
+отключённый резолвер рабочих нагрузок (`MSBuildEnableWorkloadResolver=false`) — скрипт `Installer\build.ps1`
+делает это сам.
+
 ## Горячие клавиши
 
 | Комбинация | Действие |

@@ -41,6 +41,10 @@ QMScreenshots.sln
 │  ├─ Themes/Theme.xaml          # тёмная тема
 │  ├─ CliRunner.cs / UiSelfTest.cs
 │  └─ App.xaml.cs                # композиционный корень
+├─ Installer/                    # MSI-установщик (WiX Toolset v5)
+│  ├─ QMScreenshots.Installer.wixproj # SDK-проект; публикует приложение и пакует MSI
+│  ├─ Package.wxs                # файлы приложения, ярлык в «Пуск», автозагрузка
+│  └─ build.ps1                  # сборка QMScreenshots.msi
 └─ tests/ScreenshotApp.Core.Tests # xUnit: логика без UI
 ```
 
@@ -193,3 +197,20 @@ Core не зависит от WPF. WPF-слой отвечает за окна, 
   `overlay-tools.png`, `overlay-tools-again.png`, `overlay-tools-repeat.png`, `overlay-colors.png`, `overlay-thickness.png`,
   `overlay-markup.png`, `overlay-thick.png`, `overlay-flyout.png`.
 - CLI-команды захвата проверяют физические размеры и DPI на реальном рабочем столе.
+
+## 8. Установщик
+
+- `Installer/QMScreenshots.Installer.wixproj` — SDK-проект WiX v5 (`WixToolset.Sdk`), вне сборки решения.
+  Цель `PublishApplication` перед сборкой пакета публикует WPF-проект
+  (`dotnet publish -r win-x64 --self-contained true`) в `Installer/obj/publish`, откуда
+  `Files Include="**"` забирает самодостаточную сборку в компоненты пакета (файлы `.pdb` исключены).
+- Пакет ставится для всех пользователей (`ALLUSERS=1`) в `%ProgramFiles%\QM Screenshots` и требует
+  прав администратора; ярлык кладётся в `ProgramMenuFolder` (меню «Пуск» текущего пользователя).
+- Автозагрузка — значение `QMScreenshots` в `HKLM\Software\Microsoft\Windows\CurrentVersion\Run`
+  со ссылкой `"[INSTALLFOLDER]ScreenshotApp.Wpf.exe"` (компонент с `KeyPath="yes"`). `RemoveFolder`
+  и `MajorUpgrade` обеспечивают очистку при удалении и замену при обновлении.
+- Значение `Version` берётся из `Directory.Build.props`; `AllowSameVersionUpgrades` допускает
+  переустановку сборки с тем же номером (предупреждение ICE61 подавлено осознанно).
+- Сборка: `Installer\build.ps1` либо `dotnet build Installer\QMScreenshots.Installer.wixproj -c Release`.
+  Для разрешения NuGet-SDK требуется `MSBuildEnableWorkloadResolver=false` — скрипт выставляет его сам.
+- Результат: `Installer\bin\x64\Release\QMScreenshots.msi`.
