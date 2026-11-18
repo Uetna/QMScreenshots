@@ -61,6 +61,9 @@ public partial class RegionSelectionOverlay : Window
     private TextBox? _textBox;
     private bool _textCommitting;
     private PixelRect _initialSelection = PixelRect.Empty;
+    private bool _toolbarUserPosition;
+    private Point _toolbarDragOrigin;
+    private Point _toolbarOrigin;
 
     public RegionSelectionOverlay(MonitorInfo monitor)
     {
@@ -90,6 +93,7 @@ public partial class RegionSelectionOverlay : Window
         Freeform,
         Markup,
         AnnotationEdit,
+        Toolbar,
     }
 
     public MonitorInfo Monitor { get; }
@@ -268,6 +272,7 @@ public partial class RegionSelectionOverlay : Window
         }
 
         _mode = mode;
+        _toolbarUserPosition = false;
         CancelText();
         MarkupLayer.Clear();
         Toolbar.SetMode(mode);
@@ -357,6 +362,17 @@ public partial class RegionSelectionOverlay : Window
         if (_textBox is not null && IsInsideTextEditor(e.OriginalSource))
         {
             _textBox.Focus();
+            return;
+        }
+
+        // За область-захват панель можно перетащить в любое место оверлея.
+        if (Toolbar.Visibility == Visibility.Visible && Toolbar.IsDragGripSource(e.OriginalSource))
+        {
+            Focus();
+            RaiseActivated();
+            Toolbar.CloseFlyouts();
+            BeginToolbarDrag(e.GetPosition(PanelCanvas));
+            e.Handled = true;
             return;
         }
 
@@ -477,6 +493,10 @@ public partial class RegionSelectionOverlay : Window
                 AppendFreeformPoint(point);
                 UpdateChrome();
                 return;
+
+            case DragKind.Toolbar:
+                MoveToolbar(e.GetPosition(PanelCanvas));
+                return;
         }
 
         if (_mode == SelectionMode.Window && !IsInsideToolbar(e.OriginalSource))
@@ -492,6 +512,12 @@ public partial class RegionSelectionOverlay : Window
         base.OnLostMouseCapture(e);
 
         if (_finished)
+        {
+            _drag = DragKind.None;
+            return;
+        }
+
+        if (_drag == DragKind.Toolbar)
         {
             _drag = DragKind.None;
             return;
@@ -555,6 +581,12 @@ public partial class RegionSelectionOverlay : Window
 
         switch (_drag)
         {
+            case DragKind.Toolbar:
+                _drag = DragKind.None;
+                ReleaseMouseCapture();
+                e.Handled = true;
+                return;
+
             case DragKind.Markup:
                 MarkupLayer.End();
                 _drag = DragKind.None;
@@ -898,6 +930,18 @@ public partial class RegionSelectionOverlay : Window
         }
     }
 
+    internal Point ToolbarPositionForTest =>
+        new(Canvas.GetLeft(Toolbar), Canvas.GetTop(Toolbar));
+
+    internal void ApplyTestToolbarDrag(Point delta)
+    {
+        BeginToolbarDrag(new Point(0, 0));
+        MoveToolbar(delta);
+        _drag = DragKind.None;
+        ReleaseMouseCapture();
+        UpdateChrome();
+    }
+
     internal CapturedImage? RenderTestMarkup() =>
         MarkupLayer.RenderMarkup(Monitor, ToPhysicalRect(GetFreeformAwareSelection()));
 
@@ -1049,6 +1093,36 @@ public partial class RegionSelectionOverlay : Window
                 0,
                 SwpNoMove | SwpNoSize | SwpNoActivate);
         }
+    }
+
+    private void BeginToolbarDrag(Point point)
+    {
+        var left = Canvas.GetLeft(Toolbar);
+        var top = Canvas.GetTop(Toolbar);
+
+        _toolbarUserPosition = true;
+        _toolbarDragOrigin = point;
+        _toolbarOrigin = new Point(
+            double.IsNaN(left) ? ToolbarGap : left,
+            double.IsNaN(top) ? TopPanelMargin : top);
+        _drag = DragKind.Toolbar;
+        CaptureMouse();
+    }
+
+    private void MoveToolbar(Point point)
+    {
+        var width = Toolbar.ActualWidth > 0 ? Toolbar.ActualWidth : Toolbar.DesiredSize.Width;
+        var height = Toolbar.ActualHeight > 0 ? Toolbar.ActualHeight : Toolbar.DesiredSize.Height;
+
+        var left = _toolbarOrigin.X + (point.X - _toolbarDragOrigin.X);
+        var top = _toolbarOrigin.Y + (point.Y - _toolbarDragOrigin.Y);
+
+        left = Math.Clamp(left, ToolbarGap, Math.Max(ToolbarGap, ViewWidth - width - ToolbarGap));
+        top = Math.Clamp(top, ToolbarGap, Math.Max(ToolbarGap, ViewHeight - height - ToolbarGap));
+
+        Canvas.SetLeft(Toolbar, left);
+        Canvas.SetTop(Toolbar, top);
+        Toolbar.FlyoutOpensBelow = top < height + ToolbarGap;
     }
 
     private void BeginFreeform(Point point)
@@ -1684,6 +1758,24 @@ public partial class RegionSelectionOverlay : Window
         var size = Toolbar.DesiredSize;
         var viewWidth = ViewWidth;
         var viewHeight = ViewHeight;
+
+        // После ручного перетаскивания панель не возвращается к выделению:
+        // сохраняем её позицию и только не даём выйти за пределы оверлея.
+        if (_toolbarUserPosition)
+        {
+            var currentLeft = Canvas.GetLeft(Toolbar);
+            var currentTop = Canvas.GetTop(Toolbar);
+            currentLeft = double.IsNaN(currentLeft) ? ToolbarGap : currentLeft;
+            currentTop = double.IsNaN(currentTop) ? TopPanelMargin : currentTop;
+
+            currentLeft = Math.Clamp(currentLeft, ToolbarGap, Math.Max(ToolbarGap, viewWidth - size.Width - ToolbarGap));
+            currentTop = Math.Clamp(currentTop, ToolbarGap, Math.Max(ToolbarGap, viewHeight - size.Height - ToolbarGap));
+
+            Toolbar.FlyoutOpensBelow = currentTop < size.Height + ToolbarGap;
+            Canvas.SetLeft(Toolbar, currentLeft);
+            Canvas.SetTop(Toolbar, currentTop);
+            return;
+        }
 
         var topCenter = _mode is SelectionMode.FullScreen or SelectionMode.Window
             || _selectionRect.IsEmpty;

@@ -211,6 +211,19 @@ internal static class UiSelfTest
             }
 
             report.Add($"window-pick: OK ({windowResult.Region})");
+
+            var toolbarBefore = overlay.ToolbarPositionForTest;
+            overlay.ApplyTestToolbarDrag(new Point(48, 30));
+            var toolbarAfter = overlay.ToolbarPositionForTest;
+
+            if (Math.Abs(toolbarAfter.X - toolbarBefore.X - 48) > 2
+                || Math.Abs(toolbarAfter.Y - toolbarBefore.Y - 30) > 2)
+            {
+                throw new InvalidOperationException(
+                    $"Панель не переместилась: {toolbarBefore} -> {toolbarAfter}.");
+            }
+
+            report.Add($"toolbar-drag: OK ({toolbarBefore.X:0},{toolbarBefore.Y:0} -> {toolbarAfter.X:0},{toolbarAfter.Y:0})");
             report.Add("markup-tools: OK (линия, прямоугольник, овал, стрелка, номер, перо, маркер, ластик, текст, размытие)");
             report.Add($"overlay: OK ({monitor}), markup {markup.Width}x{markup.Height}, blur {built.BlurRegions.Count}");
         }

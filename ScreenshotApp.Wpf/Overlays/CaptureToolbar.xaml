@@ -32,6 +32,7 @@
         <Geometry x:Key="IconUndo">M4,6 L1,6 L1,3 M1,6 A7,7 0 1 1 3,12</Geometry>
         <Geometry x:Key="IconRedo">M12,6 L15,6 L15,3 M15,6 A7,7 0 1 0 13,12</Geometry>
         <Geometry x:Key="IconTrash">M2,4 L14,4 M5,4 L5,2 L11,2 L11,4 M4,4 L5,15 L11,15 L12,4 M7,7 L7,12 M9,7 L9,12</Geometry>
+        <Geometry x:Key="IconDragGrip">M0,0 H1.6 V1.6 H0 Z M0,3.2 H1.6 V4.8 H0 Z M0,6.4 H1.6 V8 H0 Z M3.2,0 H4.8 V1.6 H3.2 Z M3.2,3.2 H4.8 V4.8 H3.2 Z M3.2,6.4 H4.8 V8 H3.2 Z</Geometry>
 
         <Style x:Key="OverlayIconPath" TargetType="Path">
             <Setter Property="Width" Value="16" />
@@ -228,6 +229,32 @@
                 <DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.45" Color="#FF000000" />
             </Border.Effect>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border x:Name="DragGrip"
+                        Width="18"
+                        Height="26"
+                        Margin="0,0,2,0"
+                        CornerRadius="5"
+                        Cursor="SizeAll"
+                        ToolTip="Перетащить панель">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Background" Value="Transparent" />
+                            <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Background" Value="{StaticResource OvHover}" />
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <Path Data="{StaticResource IconDragGrip}"
+                          Width="8"
+                          Height="14"
+                          Stretch="Uniform"
+                          Fill="{StaticResource OvMuted}"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center" />
+                </Border>
+
                 <Border x:Name="CaptureHost"
                         Background="{StaticResource OvAccent}"
                         CornerRadius="6"

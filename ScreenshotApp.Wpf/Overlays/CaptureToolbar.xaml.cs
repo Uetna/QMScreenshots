@@ -87,6 +87,28 @@ public partial class CaptureToolbar : UserControl
 
     public bool IsFlyoutOpen => Flyout.Visibility == Visibility.Visible;
 
+    /// <summary>
+    /// Проверяет, что нажатие пришлось на область-захват для перемещения панели.
+    /// </summary>
+    public bool IsDragGripSource(object? source)
+    {
+        var current = source as DependencyObject;
+
+        while (current is not null && !ReferenceEquals(current, this))
+        {
+            if (ReferenceEquals(current, DragGrip))
+            {
+                return true;
+            }
+
+            current = current is Visual
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+
+        return false;
+    }
+
     public void SetActive(bool active)
     {
         Visibility = active ? Visibility.Visible : Visibility.Collapsed;
