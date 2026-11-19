@@ -283,6 +283,7 @@ public partial class SettingsWindow : Window
             return;
         }
 
+        var current = _settingsService.Current;
         var settings = new AppSettings
         {
             SaveFolder = folder,
@@ -294,6 +295,9 @@ public partial class SettingsWindow : Window
             HistoryLimit = (int)Math.Round(HistoryLimitSlider.Value),
             CopyToClipboardAfterCapture = CopyCheck.IsChecked == true,
             OpenEditorAfterCapture = EditorCheck.IsChecked == true,
+            MarkupTool = current.MarkupTool,
+            MarkupColor = current.MarkupColor,
+            MarkupThickness = current.MarkupThickness,
         };
 
         try

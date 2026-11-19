@@ -110,7 +110,7 @@ public partial class App : Application
             _clipboard,
             ShowNotification);
 
-        _regionSelection = new RegionSelectionService();
+        _regionSelection = new RegionSelectionService(_settingsService);
         _coordinator.RegionSelector = _regionSelection.SelectRegionAsync;
         _coordinator.WindowRegionSelector = _regionSelection.SelectWindowRegionAsync;
         _coordinator.EditorPresenter = ShowEditorAsync;

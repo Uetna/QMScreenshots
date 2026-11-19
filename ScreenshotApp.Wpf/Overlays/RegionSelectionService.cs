@@ -1,6 +1,7 @@
 using System.Windows.Input;
 using ScreenshotApp.Core.Capture;
 using ScreenshotApp.Core.Logging;
+using ScreenshotApp.Core.Settings;
 
 namespace ScreenshotApp.Wpf.Overlays;
 
@@ -10,9 +11,15 @@ namespace ScreenshotApp.Wpf.Overlays;
 /// </summary>
 public sealed class RegionSelectionService
 {
+    private readonly ISettingsService _settings;
     private readonly List<RegionSelectionOverlay> _overlays = new();
     private TaskCompletionSource<RegionSelectionResult?>? _completion;
     private RegionSelectionOverlay? _activeOverlay;
+
+    public RegionSelectionService(ISettingsService settings)
+    {
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+    }
 
     public Task<RegionSelectionResult?> SelectRegionAsync() => StartAsync(null);
 
@@ -44,9 +51,13 @@ public sealed class RegionSelectionService
                     initialWindow.Bounds.X + initialWindow.Bounds.Width / 2,
                     initialWindow.Bounds.Y + initialWindow.Bounds.Height / 2);
 
+            var tool = MarkupDefaults.ParseTool(_settings.Current.MarkupTool);
+            var color = MarkupDefaults.ParseColor(_settings.Current.MarkupColor);
+            var thickness = _settings.Current.MarkupThickness;
+
             foreach (var monitor in monitors)
             {
-                var overlay = new RegionSelectionOverlay(monitor);
+                var overlay = new RegionSelectionOverlay(monitor, tool, color, thickness);
                 overlay.Completed += OnCompleted;
                 overlay.Cancelled += OnCancelled;
                 overlay.Closed += OnOverlayClosed;
@@ -160,8 +171,36 @@ public sealed class RegionSelectionService
         _completion = null;
     }
 
+    /// <summary>
+    /// Сохраняет последние использованные инструмент, цвет и толщину разметки
+    /// с активного монитора, чтобы следующий оверлей открылся с теми же значениями.
+    /// </summary>
+    private void PersistMarkupDefaults()
+    {
+        var source = _activeOverlay ?? _overlays.FirstOrDefault();
+        if (source is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var settings = _settings.Current;
+            settings.MarkupTool = MarkupDefaults.FormatTool(source.MarkupTool);
+            settings.MarkupColor = MarkupDefaults.FormatColor(source.MarkupColor);
+            settings.MarkupThickness = (int)Math.Round(source.MarkupThickness);
+            _settings.Save(settings, notify: false);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("Не удалось сохранить последние настройки разметки.", ex);
+        }
+    }
+
     private void CloseOverlays()
     {
+        PersistMarkupDefaults();
+
         var overlays = _overlays.ToList();
         _overlays.Clear();
         _activeOverlay = null;

@@ -203,7 +203,10 @@ Core не зависит от WPF. WPF-слой отвечает за окна, 
 
 ## 4. Хранение
 
-- Настройки: `%LOCALAPPDATA%\ScreenshotApp\settings.json`.
+- Настройки: `%LOCALAPPDATA%\ScreenshotApp\settings.json`. Среди прочего хранит последние
+  использованные инструмент (`MarkupTool`), цвет (`MarkupColor`, `#AARRGGBB`) и толщину (`MarkupThickness`, 1–24)
+  разметки: `RegionSelectionService` восстанавливает их в панели при открытии оверлея и сохраняет при
+  закрытии сессии (в том числе после отмены).
 - История: `history.json` — путь, дата, размеры, размер файла, формат; лимит 10–500 применяется сразу
   при изменении. Нечитаемый файл копируется в `history.json.corrupt-<время>` перед работой с пустым списком.
 - Снимки: папка по умолчанию `%LOCALAPPDATA%\ScreenshotApp\Screenshots`, настраивается.

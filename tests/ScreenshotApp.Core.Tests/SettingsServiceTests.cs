@@ -24,6 +24,9 @@ public sealed class SettingsServiceTests
             HistoryLimit = 42,
             CopyToClipboardAfterCapture = false,
             OpenEditorAfterCapture = false,
+            MarkupTool = "Arrow",
+            MarkupColor = "#FF06B6D4",
+            MarkupThickness = 9,
         });
 
         var reloaded = new SettingsService(path).Current;
@@ -37,6 +40,9 @@ public sealed class SettingsServiceTests
         Assert.Equal(42, reloaded.HistoryLimit);
         Assert.False(reloaded.CopyToClipboardAfterCapture);
         Assert.False(reloaded.OpenEditorAfterCapture);
+        Assert.Equal("Arrow", reloaded.MarkupTool);
+        Assert.Equal("#FF06B6D4", reloaded.MarkupColor);
+        Assert.Equal(9, reloaded.MarkupThickness);
     }
 
     [Fact]
@@ -50,6 +56,9 @@ public sealed class SettingsServiceTests
             FileNameTemplate = string.Empty,
             HotkeyRegion = string.Empty,
             HotkeyWindow = string.Empty,
+            MarkupTool = string.Empty,
+            MarkupColor = "not-a-color",
+            MarkupThickness = 99,
         }.Normalize();
 
         Assert.Equal(AppPaths.DefaultScreenshotFolder, settings.SaveFolder);
@@ -58,6 +67,17 @@ public sealed class SettingsServiceTests
         Assert.False(string.IsNullOrWhiteSpace(settings.FileNameTemplate));
         Assert.Equal("Ctrl+Shift+S", settings.HotkeyRegion);
         Assert.Equal("Ctrl+Shift+A", settings.HotkeyWindow);
+        Assert.Equal("Rectangle", settings.MarkupTool);
+        Assert.Equal("#FFEF4444", settings.MarkupColor);
+        Assert.Equal(24, settings.MarkupThickness);
+    }
+
+    [Fact]
+    public void Normalize_ClampsMarkupThicknessToFloor()
+    {
+        var settings = new AppSettings { MarkupThickness = 0 }.Normalize();
+
+        Assert.Equal(1, settings.MarkupThickness);
     }
 
     [Fact]

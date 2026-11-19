@@ -67,10 +67,22 @@ public partial class RegionSelectionOverlay : Window
     private Point _toolbarOrigin;
 
     public RegionSelectionOverlay(MonitorInfo monitor)
+        : this(monitor, MarkupDefaults.DefaultTool, MarkupDefaults.DefaultColor, MarkupDefaults.DefaultThickness)
+    {
+    }
+
+    /// <summary>
+    /// Создаёт оверлей с заданными значениями разметки, восстановленными из настроек.
+    /// </summary>
+    public RegionSelectionOverlay(MonitorInfo monitor, QuickMarkupTool tool, Color color, double thickness)
     {
         InitializeComponent();
 
         Monitor = monitor ?? throw new ArgumentNullException(nameof(monitor));
+
+        Toolbar.SetTool(tool);
+        Toolbar.SetColor(color);
+        Toolbar.SetThickness(thickness);
 
         _hintTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(HintDurationMilliseconds) };
         _hintTimer.Tick += (_, _) =>
@@ -98,6 +110,15 @@ public partial class RegionSelectionOverlay : Window
     }
 
     public MonitorInfo Monitor { get; }
+
+    /// <summary>Текущий инструмент разметки панели; используется для сохранения последнего выбора.</summary>
+    public QuickMarkupTool MarkupTool => Toolbar.Tool;
+
+    /// <summary>Текущий цвет разметки панели; используется для сохранения последнего выбора.</summary>
+    public Color MarkupColor => Toolbar.Color;
+
+    /// <summary>Текущая толщина разметки панели; используется для сохранения последнего выбора.</summary>
+    public double MarkupThickness => Toolbar.Thickness;
 
     public event EventHandler<RegionSelectionResult>? Completed;
 

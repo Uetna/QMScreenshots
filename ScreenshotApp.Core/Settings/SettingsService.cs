@@ -9,7 +9,11 @@ public interface ISettingsService
 
     event EventHandler? Changed;
 
-    void Save(AppSettings settings);
+    /// <summary>
+    /// Сохраняет настройки. При <paramref name="notify"/>=<c>false</c> событие <see cref="Changed"/>
+    /// не поднимается: используется для фонового сохранения не влияющих на сервисы значений.
+    /// </summary>
+    void Save(AppSettings settings, bool notify = true);
 }
 
 public sealed class SettingsService : ISettingsService
@@ -27,7 +31,7 @@ public sealed class SettingsService : ISettingsService
 
     public event EventHandler? Changed;
 
-    public void Save(AppSettings settings)
+    public void Save(AppSettings settings, bool notify = true)
     {
         _current = settings.Normalize();
         try
@@ -41,7 +45,10 @@ public sealed class SettingsService : ISettingsService
             throw;
         }
 
-        Changed?.Invoke(this, EventArgs.Empty);
+        if (notify)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     private AppSettings LoadFromDisk()
