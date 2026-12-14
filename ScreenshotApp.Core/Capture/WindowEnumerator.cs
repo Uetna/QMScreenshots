@@ -29,7 +29,6 @@ public sealed record WindowInfo(
 public static class WindowEnumerator
 {
     private const uint GaRoot = 2;
-    private const uint GwHwndNext = 2;
     private const int DwmwaExtendedFrameBounds = 9;
     private const int GwlStyle = -16;
     private const long WsVisible = 0x10000000L;
@@ -66,40 +65,26 @@ public static class WindowEnumerator
             (style & WsMinimize) != 0);
     }
 
-    /// <summary>
-    /// Возвращает первое стороннее окно под указанной точкой, пропуская окна текущего процесса
-    /// (например, собственный оверлей).
-    /// </summary>
-    public static WindowInfo? GetWindowAt(int x, int y, uint? excludeProcessId = null)
+    public static IReadOnlyList<WindowInfo> Snapshot()
     {
-        var point = new Point32(x, y);
-        var hwnd = GetAncestor(WindowFromPoint(point), GaRoot);
-        if (hwnd == IntPtr.Zero)
+        var windows = new List<WindowInfo>();
+        EnumWindows((handle, _) =>
         {
-            return null;
-        }
-
-        var excluded = excludeProcessId ?? (uint)Environment.ProcessId;
-        var guard = 0;
-
-        while (hwnd != IntPtr.Zero && guard++ < 64)
-        {
-            var info = GetWindowInfo(hwnd);
-            if (info is null)
+            GetWindowThreadProcessId(handle, out var process);
+            if (process != Environment.ProcessId && IsWindowVisible(handle) && !IsIconic(handle)
+                && (DwmGetCloaked(handle, 14, out var cloaked, sizeof(int)) != 0 || cloaked == 0)
+                && GetWindowInfo(handle) is { CanBeCaptured: true } window)
             {
-                break;
+                windows.Add(window);
             }
 
-            if (info.ProcessId != excluded && info.IsVisible && !info.IsMinimized)
-            {
-                return info;
-            }
-
-            hwnd = GetWindow(hwnd, GwHwndNext);
-        }
-
-        return null;
+            return true;
+        }, IntPtr.Zero);
+        return windows;
     }
+
+    public static WindowInfo? GetWindowAt(IEnumerable<WindowInfo> windows, int x, int y) =>
+        windows.FirstOrDefault(w => w.CanBeCaptured && w.Bounds.Contains(x, y));
 
     public static PixelRect GetWindowBounds(IntPtr hwnd)
     {
@@ -165,30 +150,25 @@ public static class WindowEnumerator
         public int Bottom;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Point32
-    {
-        public Point32(int x, int y)
-        {
-            X = x;
-            Y = y;
-        }
+    private delegate bool EnumWindowsCallback(IntPtr handle, IntPtr parameter);
 
-        public int X;
-        public int Y;
-    }
+    [DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsCallback callback, IntPtr parameter);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsIconic(IntPtr handle);
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(IntPtr handle);
+
+    [DllImport("dwmapi.dll", EntryPoint = "DwmGetWindowAttribute")]
+    private static extern int DwmGetCloaked(IntPtr handle, int attribute, out int value, int size);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();
 
     [DllImport("user32.dll")]
-    private static extern IntPtr WindowFromPoint(Point32 point);
-
-    [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
-
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetWindow(IntPtr hwnd, uint command);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool IsWindow(IntPtr hwnd);

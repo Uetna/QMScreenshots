@@ -90,4 +90,19 @@ public sealed class ScreenshotExporterTests
         Assert.True(File.Exists(path));
         Assert.True(new FileInfo(path).Length > 0);
     }
+
+    [Fact]
+    public void SaveNew_TransparentJpeg_DoesNotReplaceExistingPng()
+    {
+        using var directory = new TempDirectory();
+        var existing = directory.Combine("test.png");
+        File.WriteAllText(existing, "original");
+        var image = new CapturedImage(2, 2, 96, 96, new byte[16], hasTransparency: true);
+        var saved = new ScreenshotExporter().SaveNew(image, directory.Path, "test", ScreenshotFormat.Jpeg, 90);
+
+        Assert.Equal(directory.Combine("test-1.png"), saved);
+        Assert.Equal("original", File.ReadAllText(existing));
+        using var bitmap = new Bitmap(saved);
+        Assert.Equal(0, bitmap.GetPixel(0, 0).A);
+    }
 }

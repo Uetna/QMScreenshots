@@ -21,7 +21,7 @@ namespace ScreenshotApp.Wpf;
 /// </summary>
 internal static class UiSelfTest
 {
-    public static int Run(string directory)
+    public static int Run(string directory, bool testClipboard = true)
     {
         Directory.CreateDirectory(directory);
         var report = new List<string>();
@@ -608,26 +608,29 @@ internal static class UiSelfTest
             AppLogger.Error("Self-test закреплённого окна.", ex);
         }
 
-        try
+        if (testClipboard)
         {
-            var clipboard = new ClipboardService();
-            if (!clipboard.TryCopy(image, out var clipboardError))
+            try
             {
-                throw new InvalidOperationException("Копирование в буфер не удалось: " + clipboardError);
-            }
+                var clipboard = new ClipboardService();
+                if (!clipboard.TryCopy(image, out var clipboardError))
+                {
+                    throw new InvalidOperationException("Копирование в буфер не удалось: " + clipboardError);
+                }
 
-            if (ClipboardService.TryGetClipboardImage() is null)
+                if (ClipboardService.TryGetClipboardImage() is null)
+                {
+                    throw new InvalidOperationException("Изображение не найдено в буфере обмена после копирования.");
+                }
+
+                report.Add("clipboard: OK");
+            }
+            catch (Exception ex)
             {
-                throw new InvalidOperationException("Изображение не найдено в буфере обмена после копирования.");
+                failures++;
+                report.Add("clipboard: FAIL " + ex);
+                AppLogger.Error("Self-test буфера обмена.", ex);
             }
-
-            report.Add("clipboard: OK");
-        }
-        catch (Exception ex)
-        {
-            failures++;
-            report.Add("clipboard: FAIL " + ex);
-            AppLogger.Error("Self-test буфера обмена.", ex);
         }
 
         try
@@ -690,6 +693,8 @@ internal static class UiSelfTest
     private static RegionSelectionOverlay CreateOverlay(MonitorInfo monitor)
     {
         var overlay = new RegionSelectionOverlay(monitor);
+        var frame = CreateSolidImage(monitor.Bounds.Width, monitor.Bounds.Height, 90, 50, 20);
+        overlay.DesktopFrame.Source = ImageConversion.ToBitmapSource(frame);
         var content = (FrameworkElement)overlay.Content;
 
         var width = monitor.Bounds.Width / monitor.ScaleX;

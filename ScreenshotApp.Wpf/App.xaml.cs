@@ -91,13 +91,17 @@ public partial class App : Application
         }
 
         _historyRepository = new ScreenshotHistoryRepository(limit: settings.HistoryLimit);
-        _captureService = new WindowsGraphicsCaptureService();
+        _captureService = new WindowsGraphicsCaptureService { IncludeCursor = false };
         _exporter = new ScreenshotExporter();
         _clipboard = new ClipboardService();
 
         if (!_captureService.IsSupported)
         {
             AppLogger.Warn("Windows.Graphics.Capture недоступен в текущей среде.");
+        }
+        else
+        {
+            _ = Task.Run(_captureService.WarmUp);
         }
 
         var captureManager = new CaptureSessionManager(_captureService);
@@ -110,7 +114,8 @@ public partial class App : Application
             _clipboard,
             ShowNotification);
 
-        _regionSelection = new RegionSelectionService(_settingsService);
+        _regionSelection = new RegionSelectionService(_settingsService, captureManager);
+        Dispatcher.InvokeAsync(_regionSelection.PrepareFirstOverlay, DispatcherPriority.ApplicationIdle);
         _coordinator.RegionSelector = _regionSelection.SelectRegionAsync;
         _coordinator.WindowRegionSelector = _regionSelection.SelectWindowRegionAsync;
         _coordinator.EditorPresenter = ShowEditorAsync;
@@ -119,6 +124,7 @@ public partial class App : Application
 
         _tray = new TrayIconService(
             captureRegion: () => _ = _coordinator.CaptureRegionAsync(),
+            captureDelayed: seconds => _ = _coordinator.CaptureRegionAsync(seconds),
             captureWindow: () => _ = _coordinator.CaptureActiveWindowAsync(),
             openHistory: ShowHistoryWindow,
             openSettings: ShowSettingsWindow,

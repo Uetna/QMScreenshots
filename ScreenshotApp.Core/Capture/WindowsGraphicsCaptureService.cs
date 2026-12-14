@@ -27,6 +27,8 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService, IDisp
     private IDirect3DDevice? _winrtDevice;
     private bool _disposed;
 
+    public bool IncludeCursor { get; init; } = true;
+
     public bool IsSupported
     {
         get
@@ -59,6 +61,10 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService, IDisp
         {
             var item = CaptureItemFactory.CreateForMonitor(monitor.Handle);
             return await CaptureItemAsync(item, monitor.DpiX, monitor.DpiY, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (CaptureException)
         {
@@ -97,6 +103,10 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService, IDisp
             var item = CaptureItemFactory.CreateForWindow(info.Handle);
             var dpi = WindowEnumerator.GetWindowDpi(info.Handle);
             return await CaptureItemAsync(item, dpi, dpi, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
         }
         catch (CaptureException)
         {
@@ -140,9 +150,9 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService, IDisp
         void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
         {
             var frame = sender.TryGetNextFrame();
-            if (frame is not null)
+            if (frame is not null && !completion.TrySetResult(frame))
             {
-                completion.TrySetResult(frame);
+                frame.Dispose();
             }
         }
 
@@ -158,6 +168,7 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService, IDisp
         try
         {
             DisableCaptureBorder(session);
+            session.IsCursorCaptureEnabled = IncludeCursor;
             session.StartCapture();
             capturedFrame = await completion.Task.ConfigureAwait(false);
 
@@ -278,15 +289,24 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService, IDisp
         }
     }
 
+    // Подготавливаем только D3D, без фоновой записи экрана.
+    public void WarmUp()
+    {
+        try
+        {
+            EnsureDevice();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("Предварительная инициализация D3D не удалась. Повторим при захвате.", ex);
+        }
+    }
+
     private void EnsureDevice()
     {
-        if (_device is not null && _context is not null && _winrtDevice is not null)
-        {
-            return;
-        }
-
         lock (_deviceLock)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
             if (_device is not null && _context is not null && _winrtDevice is not null)
             {
                 return;
@@ -334,11 +354,22 @@ public sealed class WindowsGraphicsCaptureService : IScreenCaptureService, IDisp
             try
             {
                 var inspectable = DxgiInterop.CreateWinRtDeviceFromDxgiDevice(dxgiDevice.NativePointer);
-                var winrtDevice = MarshalInspectable<IDirect3DDevice>.FromAbi(inspectable);
-
-                _device = device;
-                _context = context;
-                _winrtDevice = winrtDevice;
+                try
+                {
+                    _winrtDevice = MarshalInspectable<IDirect3DDevice>.FromAbi(inspectable);
+                    _device = device;
+                    _context = context;
+                }
+                finally
+                {
+                    Marshal.Release(inspectable);
+                }
+            }
+            catch
+            {
+                context.Dispose();
+                device.Dispose();
+                throw;
             }
             finally
             {

@@ -1,4 +1,6 @@
 using System.Windows.Input;
+using ScreenshotApp.Wpf.Services;
+using System.Diagnostics;
 using ScreenshotApp.Core.Capture;
 using ScreenshotApp.Core.Logging;
 using ScreenshotApp.Core.Settings;
@@ -16,9 +18,41 @@ public sealed class RegionSelectionService
     private TaskCompletionSource<RegionSelectionResult?>? _completion;
     private RegionSelectionOverlay? _activeOverlay;
 
-    public RegionSelectionService(ISettingsService settings)
+    private readonly CaptureSessionManager _capture;
+    private readonly Dictionary<IntPtr, FrozenMonitor> _frames = new();
+    private CancellationTokenSource? _pending;
+
+    public RegionSelectionService(ISettingsService settings, CaptureSessionManager capture)
     {
+        _capture = capture;
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+    }
+
+    private RegionSelectionOverlay? _prepared;
+
+    // Только XAML и раскладка. Не показываем окно и не читаем экран в ожидании хоткея.
+    public void PrepareFirstOverlay()
+    {
+        if (_completion is not null || _prepared is not null)
+        {
+            return;
+        }
+
+        try
+        {
+            var monitor = MonitorEnumerator.GetNearestToCursor();
+            var settings = _settings.Current;
+            _prepared = new RegionSelectionOverlay(monitor, MarkupDefaults.ParseTool(settings.MarkupTool),
+                MarkupDefaults.ParseColor(settings.MarkupColor), settings.MarkupThickness);
+            _prepared.RootGrid.Measure(new System.Windows.Size(
+                monitor.Bounds.Width / monitor.ScaleX, monitor.Bounds.Height / monitor.ScaleY));
+        }
+        catch (Exception ex)
+        {
+            _prepared?.Close();
+            _prepared = null;
+            AppLogger.Warn("Не удалось заранее подготовить панель выделения.", ex);
+        }
     }
 
     public Task<RegionSelectionResult?> SelectRegionAsync() => StartAsync(null);
@@ -32,11 +66,11 @@ public sealed class RegionSelectionService
         return StartAsync(window);
     }
 
-    private Task<RegionSelectionResult?> StartAsync(WindowInfo? initialWindow)
+    private async Task<RegionSelectionResult?> StartAsync(WindowInfo? initialWindow)
     {
         if (_completion is not null)
         {
-            return Task.FromResult<RegionSelectionResult?>(null);
+            return null;
         }
 
         var completion = new TaskCompletionSource<RegionSelectionResult?>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -44,20 +78,56 @@ public sealed class RegionSelectionService
 
         try
         {
+            var timer = Stopwatch.StartNew();
+            using var pending = new CancellationTokenSource();
+            _pending = pending;
             var monitors = MonitorEnumerator.Enumerate();
-            var activeMonitor = initialWindow is null
-                ? MonitorEnumerator.GetNearestToCursor()
-                : MonitorEnumerator.GetNearest(
-                    initialWindow.Bounds.X + initialWindow.Bounds.Width / 2,
-                    initialWindow.Bounds.Y + initialWindow.Bounds.Height / 2);
+            var (x, y) = MonitorEnumerator.GetCursorPosition();
+            if (initialWindow is not null)
+            {
+                x = initialWindow.Bounds.X + initialWindow.Bounds.Width / 2;
+                y = initialWindow.Bounds.Y + initialWindow.Bounds.Height / 2;
+            }
+
+            var activeMonitor = monitors.FirstOrDefault(m => m.Bounds.Contains(x, y))
+                ?? monitors.MaxBy(m => initialWindow is null ? 0L : Area(m.Bounds.Intersect(initialWindow.Bounds)))!;
+            static long Area(PixelRect bounds) => (long)bounds.Width * bounds.Height;
+
+            var ordered = monitors.OrderByDescending(m => m.Handle == activeMonitor.Handle).ToArray();
+            var windowsTask = Task.Run(WindowEnumerator.Snapshot, pending.Token);
+            var frames = await _capture.FreezeAsync(ordered, pending.Token);
+            var windows = await windowsTask;
+            pending.Token.ThrowIfCancellationRequested();
+            _pending = null;
+            var captureMs = timer.ElapsedMilliseconds;
+            foreach (var frame in frames)
+            {
+                _frames.Add(frame.Monitor.Handle, frame);
+            }
 
             var tool = MarkupDefaults.ParseTool(_settings.Current.MarkupTool);
             var color = MarkupDefaults.ParseColor(_settings.Current.MarkupColor);
             var thickness = _settings.Current.MarkupThickness;
 
-            foreach (var monitor in monitors)
+            foreach (var monitor in ordered)
             {
-                var overlay = new RegionSelectionOverlay(monitor, tool, color, thickness);
+                var overlay = _prepared;
+                _prepared = null;
+                if (overlay is null || overlay.Monitor != monitor || overlay.MarkupTool != tool
+                    || overlay.MarkupColor != color || overlay.MarkupThickness != thickness)
+                {
+                    overlay?.Close();
+                    overlay = new RegionSelectionOverlay(monitor, tool, color, thickness);
+                }
+
+                overlay.WindowsAtCapture = windows;
+                overlay.DesktopFrame.Source = ImageConversion.ToBitmapSource(_frames[monitor.Handle].Image);
+                if (monitor.Handle == activeMonitor.Handle)
+                {
+                    overlay.ContentRendered += (_, _) => AppLogger.Info(
+                        $"Снимок готов за {captureMs} мс, интерфейс за {timer.ElapsedMilliseconds} мс от начала выбора.");
+                }
+
                 overlay.Completed += OnCompleted;
                 overlay.Cancelled += OnCancelled;
                 overlay.Closed += OnOverlayClosed;
@@ -90,15 +160,15 @@ public sealed class RegionSelectionService
                 ActivateOverlay(active);
             }
         }
-        catch (Exception ex)
+        catch
         {
-            AppLogger.Error("Не удалось показать оверлей выбора области.", ex);
+            _pending = null;
             CloseOverlays();
-            completion.TrySetResult(null);
             _completion = null;
+            throw;
         }
 
-        return completion.Task;
+        return await completion.Task;
     }
 
     /// <summary>Закрывает оверлеи без результата (выход из приложения, отмена).</summary>
@@ -147,8 +217,9 @@ public sealed class RegionSelectionService
 
     private void OnCompleted(object? sender, RegionSelectionResult result)
     {
+        var frame = _frames[result.Monitor.Handle];
         CloseOverlays();
-        _completion?.TrySetResult(result);
+        _completion?.TrySetResult(result with { Frame = frame });
         _completion = null;
     }
 
@@ -186,9 +257,17 @@ public sealed class RegionSelectionService
         try
         {
             var settings = _settings.Current;
-            settings.MarkupTool = MarkupDefaults.FormatTool(source.MarkupTool);
-            settings.MarkupColor = MarkupDefaults.FormatColor(source.MarkupColor);
-            settings.MarkupThickness = (int)Math.Round(source.MarkupThickness);
+            var tool = MarkupDefaults.FormatTool(source.MarkupTool);
+            var color = MarkupDefaults.FormatColor(source.MarkupColor);
+            var thickness = (int)Math.Round(source.MarkupThickness);
+            if (settings.MarkupTool == tool && settings.MarkupColor == color && settings.MarkupThickness == thickness)
+            {
+                return;
+            }
+
+            settings.MarkupTool = tool;
+            settings.MarkupColor = color;
+            settings.MarkupThickness = thickness;
             _settings.Save(settings, notify: false);
         }
         catch (Exception ex)
@@ -199,6 +278,9 @@ public sealed class RegionSelectionService
 
     private void CloseOverlays()
     {
+        _pending?.Cancel();
+        _pending = null;
+        _frames.Clear();
         PersistMarkupDefaults();
 
         var overlays = _overlays.ToList();
@@ -214,6 +296,7 @@ public sealed class RegionSelectionService
 
             try
             {
+                overlay.DesktopFrame.Source = null;
                 overlay.Hide();
                 overlay.Close();
             }

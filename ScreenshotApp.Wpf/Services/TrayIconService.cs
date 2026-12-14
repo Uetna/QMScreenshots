@@ -18,6 +18,7 @@ public sealed class TrayIconService : IDisposable
     public TrayIconService(
         Action captureRegion,
         Action captureWindow,
+        Action<int> captureDelayed,
         Action? openHistory,
         Action? openSettings,
         Action openFolder,
@@ -28,7 +29,7 @@ public sealed class TrayIconService : IDisposable
             ToolTipText = "QM Screenshots — Ctrl+Shift+S",
             NoLeftClickDelay = true,
             IconSource = LoadIconSource(),
-            ContextMenu = BuildMenu(captureRegion, captureWindow, openHistory, openSettings, openFolder, exit),
+            ContextMenu = BuildMenu(captureRegion, captureWindow, captureDelayed, openHistory, openSettings, openFolder, exit),
         };
 
         _taskbarIcon.TrayLeftMouseUp += (_, _) => captureRegion();
@@ -68,6 +69,7 @@ public sealed class TrayIconService : IDisposable
     private ContextMenu BuildMenu(
         Action captureRegion,
         Action captureWindow,
+        Action<int> captureDelayed,
         Action? openHistory,
         Action? openSettings,
         Action openFolder,
@@ -75,10 +77,22 @@ public sealed class TrayIconService : IDisposable
     {
         var menu = new ContextMenu();
 
-        _regionItem = CreateItem("Захват области", "Ctrl+Shift+S", captureRegion);
-        _windowItem = CreateItem("Захват активного окна", "Ctrl+Shift+A", captureWindow);
+        // Дождаться исчезновения только собственного меню трея. Хоткеи вызывают захват сразу.
+        async void AfterMenuClosed(Action capture)
+        {
+            menu.IsOpen = false;
+            await CompositionWaiter.WaitForDesktopUpdateAsync();
+            capture();
+        }
+
+        _regionItem = CreateItem("Захват области", "Ctrl+Shift+S", () => AfterMenuClosed(captureRegion));
+        _windowItem = CreateItem("Захват активного окна", "Ctrl+Shift+A", () => AfterMenuClosed(captureWindow));
         menu.Items.Add(_regionItem);
         menu.Items.Add(_windowItem);
+        var delayed = new MenuItem { Header = "Захват области с задержкой" };
+        delayed.Items.Add(CreateItem("Через 3 секунды", null, () => captureDelayed(3)));
+        delayed.Items.Add(CreateItem("Через 5 секунд", null, () => captureDelayed(5)));
+        menu.Items.Add(delayed);
         menu.Items.Add(new Separator());
         if (openHistory is not null)
         {

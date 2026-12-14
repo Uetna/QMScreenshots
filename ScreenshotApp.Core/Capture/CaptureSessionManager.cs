@@ -82,6 +82,35 @@ public sealed class CaptureSessionManager
         }
     }
 
+    // Снимаем все мониторы до показа первого окна выбора. Контекст D3D общий.
+    public async Task<IReadOnlyList<FrozenMonitor>> FreezeAsync(
+        IEnumerable<MonitorInfo> monitors, CancellationToken cancellationToken = default)
+    {
+        EnsureNotBusy();
+        try
+        {
+            var frames = new List<FrozenMonitor>();
+            foreach (var monitor in monitors)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var image = await _captureService.CaptureMonitorAsync(monitor, cancellationToken).ConfigureAwait(false);
+                if (image.Width != monitor.Bounds.Width || image.Height != monitor.Bounds.Height)
+                {
+                    throw new CaptureException(CaptureFailureReason.WindowUnavailable,
+                        "Размер экрана изменился. Повторите захват.");
+                }
+
+                frames.Add(new FrozenMonitor(monitor, image));
+            }
+
+            return frames;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _busy, 0);
+        }
+    }
+
     private void EnsureNotBusy()
     {
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
@@ -89,4 +118,10 @@ public sealed class CaptureSessionManager
             throw new InvalidOperationException("Захват экрана уже выполняется.");
         }
     }
+}
+
+public sealed record FrozenMonitor(MonitorInfo Monitor, CapturedImage Image)
+{
+    public CapturedImage Crop(PixelRect region) =>
+        BitmapCropper.Crop(Image, region.Offset(-Monitor.Bounds.X, -Monitor.Bounds.Y));
 }

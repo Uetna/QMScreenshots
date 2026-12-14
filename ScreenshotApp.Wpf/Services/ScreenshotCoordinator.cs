@@ -57,7 +57,7 @@ public sealed class ScreenshotCoordinator
 
     public event EventHandler<string>? ErrorReported;
 
-    public async Task CaptureRegionAsync()
+    public async Task CaptureRegionAsync(int delaySeconds = 0)
     {
         if (_busy)
         {
@@ -70,6 +70,11 @@ public sealed class ScreenshotCoordinator
 
         try
         {
+            if (delaySeconds > 0)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(delaySeconds));
+            }
+
             RegionSelectionResult? selection = null;
 
             if (RegionSelector is not null)
@@ -94,8 +99,6 @@ public sealed class ScreenshotCoordinator
                 image = await CaptureSelectionAsync(selection);
             }
 
-            image = ApplySelectionPostProcessing(image, selection);
-
             var action = selection?.Action ?? CaptureAction.Capture;
             await ApplyActionAsync(image, action);
 
@@ -104,10 +107,6 @@ public sealed class ScreenshotCoordinator
         catch (CaptureException ex)
         {
             ReportError(ex.Message, ex);
-        }
-        catch (InvalidOperationException)
-        {
-            _notify("Захват уже выполняется.");
         }
         catch (OperationCanceledException)
         {
@@ -163,16 +162,15 @@ public sealed class ScreenshotCoordinator
             }
 
             var selected = await CaptureSelectionAsync(selection);
-            selected = ApplySelectionPostProcessing(selected, selection);
             await ApplyActionAsync(selected, selection.Action, $"Окно: {window.Title}");
         }
         catch (CaptureException ex)
         {
             ReportError(ex.Message, ex);
         }
-        catch (InvalidOperationException)
+        catch (OperationCanceledException)
         {
-            _notify("Захват уже выполняется.");
+            AppLogger.Info("Захват отменён пользователем.");
         }
         catch (Exception ex)
         {
@@ -184,11 +182,10 @@ public sealed class ScreenshotCoordinator
         }
     }
 
-    private async Task<CapturedImage> CaptureSelectionAsync(RegionSelectionResult selection)
+    private static Task<CapturedImage> CaptureSelectionAsync(RegionSelectionResult selection)
     {
-        // Дожидаемся кадра композитора, в котором оверлей уже скрыт.
-        await CompositionWaiter.WaitForDesktopUpdateAsync();
-        return await _capture.CaptureRegionAsync(selection.Monitor, selection.Region);
+        var frame = selection.Frame ?? throw new InvalidOperationException("Отсутствует исходный кадр.");
+        return Task.Run(() => ApplySelectionPostProcessing(frame.Crop(selection.Region), selection));
     }
 
     private static CapturedImage ApplySelectionPostProcessing(CapturedImage image, RegionSelectionResult? selection)
@@ -221,7 +218,7 @@ public sealed class ScreenshotCoordinator
                 break;
 
             case CaptureAction.SaveAs:
-                SaveAs(image);
+                await SaveAsAsync(image);
                 break;
 
             default:
@@ -236,12 +233,18 @@ public sealed class ScreenshotCoordinator
         ArgumentNullException.ThrowIfNull(image);
 
         var settings = _settings.Current;
-        AppPaths.EnsureDirectory(settings.SaveFolder);
+
 
         string path;
         ScreenshotFormat format;
 
-        if (!string.IsNullOrWhiteSpace(reusePath))
+        if (string.IsNullOrWhiteSpace(reusePath))
+        {
+            format = image.HasTransparency ? ScreenshotFormat.Png : settings.Format;
+            path = _exporter.SaveNew(image, settings.SaveFolder,
+                FileNameTemplate.Build(settings.FileNameTemplate, DateTimeOffset.Now), format, settings.JpegQuality);
+        }
+        else
         {
             path = reusePath;
             var extension = Path.GetExtension(path);
@@ -249,23 +252,13 @@ public sealed class ScreenshotCoordinator
                 || extension.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
                 ? ScreenshotFormat.Jpeg
                 : ScreenshotFormat.Png;
-        }
-        else
-        {
-            var baseName = FileNameTemplate.Build(settings.FileNameTemplate, DateTimeOffset.Now);
-            format = settings.Format;
-            var extension = _exporter.GetExtension(format);
-            path = FileNameTemplate.GetUniqueFilePath(settings.SaveFolder, baseName, extension);
-        }
+            if (image.HasTransparency && format == ScreenshotFormat.Jpeg)
+            {
+                throw new InvalidOperationException("Для прозрачного снимка выберите PNG.");
+            }
 
-        if (image.HasTransparency && format == ScreenshotFormat.Jpeg)
-        {
-            // JPEG не поддерживает прозрачность: произвольная форма всегда сохраняется в PNG.
-            format = ScreenshotFormat.Png;
-            path = Path.ChangeExtension(path, ".png");
+            _exporter.Save(image, path, format, settings.JpegQuality);
         }
-
-        _exporter.Save(image, path, format, settings.JpegQuality);
 
         var fileInfo = new FileInfo(path);
         _history.Add(new ScreenshotHistoryEntry
@@ -314,11 +307,11 @@ public sealed class ScreenshotCoordinator
         }
     }
 
-    private void SaveAs(CapturedImage image)
+    private async Task SaveAsAsync(CapturedImage image)
     {
         if (SaveAsPresenter is null)
         {
-            NotifySaved(SaveImage(image));
+            NotifySaved(await Task.Run(() => SaveImage(image)));
             return;
         }
 
@@ -329,7 +322,7 @@ public sealed class ScreenshotCoordinator
             return;
         }
 
-        NotifySaved(SaveImage(image, path));
+        NotifySaved(await Task.Run(() => SaveImage(image, path)));
     }
 
     private async Task CompleteCaptureAsync(CapturedImage image, string title)
@@ -342,7 +335,7 @@ public sealed class ScreenshotCoordinator
             return;
         }
 
-        var path = SaveImage(image);
+        var path = await Task.Run(() => SaveImage(image));
         if (settings.CopyToClipboardAfterCapture)
         {
             var (copied, error) = await CopyToClipboardAsync(image);

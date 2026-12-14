@@ -31,6 +31,7 @@ internal static class CliRunner
                 "--monitor-info" => DumpMonitorInfo(args),
                 "--capture-region" => CaptureRegion(args),
                 "--self-test" => RunSelfTest(args),
+                "--test-menu" => MenuCaptureTest.Run(args[1]),
                 _ => Fail($"Неизвестная команда: {args[0]}"),
             };
         }
@@ -55,7 +56,7 @@ internal static class CliRunner
             ? Path.GetFullPath(args[1])
             : Path.Combine(Path.GetTempPath(), "ScreenshotApp.SelfTest");
 
-        return UiSelfTest.Run(directory);
+        return UiSelfTest.Run(directory, !args.Contains("--skip-clipboard"));
     }
 
     private static int CaptureMonitor(string[] args)

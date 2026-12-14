@@ -33,6 +33,26 @@ public sealed class ScreenshotExporter
         return stream.ToArray();
     }
 
+    public string SaveNew(CapturedImage image, string folder, string baseName, ScreenshotFormat format, int jpegQuality)
+    {
+        format = image.HasTransparency ? ScreenshotFormat.Png : format;
+        var extension = GetExtension(format);
+        var bytes = Encode(image, format, jpegQuality);
+        for (var attempt = 0; ; attempt++)
+        {
+            var path = Naming.FileNameTemplate.GetUniqueFilePath(folder, baseName, extension);
+            try
+            {
+                WriteAtomic(path, bytes, overwrite: false);
+                return path;
+            }
+            catch (IOException) when (attempt < 5 && File.Exists(path))
+            {
+                // Другой процесс успел занять имя до переноса временного файла.
+            }
+        }
+    }
+
     public void Save(CapturedImage image, string path, ScreenshotFormat format, int jpegQuality)
     {
         var directory = Path.GetDirectoryName(path);
@@ -48,7 +68,7 @@ public sealed class ScreenshotExporter
     /// <summary>
     /// Записывает файл через временную копию: прежний снимок не теряется при сбое записи.
     /// </summary>
-    private static void WriteAtomic(string path, byte[] bytes)
+    private static void WriteAtomic(string path, byte[] bytes, bool overwrite = true)
     {
         var directory = Path.GetDirectoryName(path);
         var tempPath = Path.Combine(
@@ -58,7 +78,7 @@ public sealed class ScreenshotExporter
         try
         {
             File.WriteAllBytes(tempPath, bytes);
-            File.Move(tempPath, path, overwrite: true);
+            File.Move(tempPath, path, overwrite);
         }
         finally
         {

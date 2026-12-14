@@ -20,9 +20,6 @@ public partial class RegionSelectionOverlay : Window
     private const int SwpShowWindow = 0x0040;
     private const int SwpNoActivate = 0x0010;
     private const int SwpFrameChanged = 0x0020;
-    private const int SwpNoMove = 0x0002;
-    private const int SwpNoSize = 0x0001;
-    private const int SwpAsyncWindowPos = 0x4000;
     private const int GwlStyle = -16;
     private const int GwlExStyle = -20;
     private const long WsCaption = 0x00C00000L;
@@ -41,6 +38,7 @@ public partial class RegionSelectionOverlay : Window
     private static readonly IntPtr HwndTopmost = new(-1);
 
     private readonly DispatcherTimer _hintTimer;
+    internal IReadOnlyList<WindowInfo> WindowsAtCapture { get; set; } = Array.Empty<WindowInfo>();
 
     private Rect _selectionRect = Rect.Empty;
     private Rect _selectionBeforeDrag = Rect.Empty;
@@ -1045,6 +1043,8 @@ public partial class RegionSelectionOverlay : Window
         UpdateLayout();
     }
 
+    internal void ConfirmForTest() => Finish(CaptureAction.Capture);
+
     internal RegionSelectionResult? BuildResultForTest(CaptureAction action) =>
         TryBuildResult(action, out var result) ? result : null;
 
@@ -1088,8 +1088,7 @@ public partial class RegionSelectionOverlay : Window
     }
 
     /// <summary>
-    /// Окно под курсором поднимается над остальными окнами и превращается в обычную
-    /// рамку захвата области: дальше работают разметка, изменение размера и действия панели.
+    /// Рамка соответствует видимым пикселям на момент захвата.
     /// </summary>
     private bool SelectWindowForArea(WindowInfo? window)
     {
@@ -1104,8 +1103,6 @@ public partial class RegionSelectionOverlay : Window
             return false;
         }
 
-        RaiseWindowAboveOthers(window.Handle);
-
         // Переключаемся на «Прямоугольник»: окно больше не снимается отдельным путём,
         // а участвует в том же конвейере, что и выделенная область.
         ApplyMode(SelectionMode.Rectangle);
@@ -1117,38 +1114,6 @@ public partial class RegionSelectionOverlay : Window
         UpdateChrome();
         ShowHint("Окно выбрано · Enter — захват");
         return true;
-    }
-
-    private void RaiseWindowAboveOthers(IntPtr handle)
-    {
-        if (handle == IntPtr.Zero)
-        {
-            return;
-        }
-
-        // HWND_TOP поднимает выбранное окно над остальными, не забирая фокус.
-        SetWindowPos(
-            handle,
-            IntPtr.Zero,
-            0,
-            0,
-            0,
-            0,
-            SwpNoMove | SwpNoSize | SwpNoActivate | SwpAsyncWindowPos);
-
-        // Оверлей обязан остаться выше: выбранное окно может само быть topmost.
-        var overlay = new WindowInteropHelper(this).Handle;
-        if (overlay != IntPtr.Zero)
-        {
-            SetWindowPos(
-                overlay,
-                HwndTopmost,
-                0,
-                0,
-                0,
-                0,
-                SwpNoMove | SwpNoSize | SwpNoActivate);
-        }
     }
 
     private void BeginToolbarDrag(Point point)
@@ -1676,7 +1641,7 @@ public partial class RegionSelectionOverlay : Window
             physicalY = cursor.Y;
         }
 
-        var window = WindowEnumerator.GetWindowAt(physicalX, physicalY);
+        var window = WindowEnumerator.GetWindowAt(WindowsAtCapture, physicalX, physicalY);
 
         if (window is null || !window.CanBeCaptured || window.IsShellWindow)
         {

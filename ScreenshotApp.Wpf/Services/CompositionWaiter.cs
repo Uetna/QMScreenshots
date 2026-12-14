@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace ScreenshotApp.Wpf.Services;
 
 /// <summary>
-/// Ожидание обновления рабочего стола после скрытия оверлея.
+/// Ожидание обновления рабочего стола после закрытия меню трея.
 /// <c>DwmFlush</c> дожидается кадра композитора без фиксированной задержки.
 /// </summary>
 internal static class CompositionWaiter

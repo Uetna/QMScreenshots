@@ -12,4 +12,5 @@ public sealed record RegionSelectionResult(
     CaptureAction Action = CaptureAction.Capture,
     IReadOnlyList<PixelPoint>? FreeformPolygon = null,
     CapturedImage? MarkupOverlay = null,
-    IReadOnlyList<PixelRect>? BlurRegions = null);
+    IReadOnlyList<PixelRect>? BlurRegions = null,
+    FrozenMonitor? Frame = null);
