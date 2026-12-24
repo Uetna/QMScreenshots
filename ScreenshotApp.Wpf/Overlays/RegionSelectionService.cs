@@ -55,18 +55,9 @@ public sealed class RegionSelectionService
         }
     }
 
-    public Task<RegionSelectionResult?> SelectRegionAsync() => StartAsync(null);
+    public Task<RegionSelectionResult?> SelectRegionAsync() => StartAsync();
 
-    /// <summary>
-    /// Открывает оверлей с готовой рамкой по контуру указанного окна.
-    /// </summary>
-    public Task<RegionSelectionResult?> SelectWindowRegionAsync(WindowInfo window)
-    {
-        ArgumentNullException.ThrowIfNull(window);
-        return StartAsync(window);
-    }
-
-    private async Task<RegionSelectionResult?> StartAsync(WindowInfo? initialWindow)
+    private async Task<RegionSelectionResult?> StartAsync()
     {
         if (_completion is not null)
         {
@@ -83,15 +74,9 @@ public sealed class RegionSelectionService
             _pending = pending;
             var monitors = MonitorEnumerator.Enumerate();
             var (x, y) = MonitorEnumerator.GetCursorPosition();
-            if (initialWindow is not null)
-            {
-                x = initialWindow.Bounds.X + initialWindow.Bounds.Width / 2;
-                y = initialWindow.Bounds.Y + initialWindow.Bounds.Height / 2;
-            }
 
             var activeMonitor = monitors.FirstOrDefault(m => m.Bounds.Contains(x, y))
-                ?? monitors.MaxBy(m => initialWindow is null ? 0L : Area(m.Bounds.Intersect(initialWindow.Bounds)))!;
-            static long Area(PixelRect bounds) => (long)bounds.Width * bounds.Height;
+                ?? monitors[0];
 
             var ordered = monitors.OrderByDescending(m => m.Handle == activeMonitor.Handle).ToArray();
             var windowsTask = Task.Run(WindowEnumerator.Snapshot, pending.Token);
@@ -132,15 +117,6 @@ public sealed class RegionSelectionService
                 overlay.Cancelled += OnCancelled;
                 overlay.Closed += OnOverlayClosed;
                 overlay.BecameActive += OnOverlayActivated;
-
-                if (initialWindow is not null && monitor.Handle == activeMonitor.Handle)
-                {
-                    var frame = initialWindow.Bounds.Intersect(monitor.Bounds);
-                    if (!frame.IsEmpty)
-                    {
-                        overlay.SetInitialSelection(frame);
-                    }
-                }
 
                 _overlays.Add(overlay);
                 overlay.Show();

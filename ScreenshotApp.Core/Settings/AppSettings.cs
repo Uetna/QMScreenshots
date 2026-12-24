@@ -17,13 +17,7 @@ public sealed class AppSettings
 
     public string HotkeyRegion { get; set; } = "Ctrl+Shift+S";
 
-    public string HotkeyWindow { get; set; } = "Ctrl+Shift+A";
-
     public int HistoryLimit { get; set; } = 100;
-
-    public bool CopyToClipboardAfterCapture { get; set; } = true;
-
-    public bool OpenEditorAfterCapture { get; set; } = true;
 
     /// <summary>Последний использованный инструмент быстрой разметки (имя значения перечисления).</summary>
     public string MarkupTool { get; set; } = "Rectangle";
@@ -52,11 +46,6 @@ public sealed class AppSettings
         if (string.IsNullOrWhiteSpace(HotkeyRegion))
         {
             HotkeyRegion = "Ctrl+Shift+S";
-        }
-
-        if (string.IsNullOrWhiteSpace(HotkeyWindow))
-        {
-            HotkeyWindow = "Ctrl+Shift+A";
         }
 
         if (string.IsNullOrWhiteSpace(MarkupTool))

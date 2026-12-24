@@ -61,6 +61,36 @@ public sealed class ClipboardService
         }
     }
 
+    public bool TryCopyText(string text, out string? error)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                var data = new DataObject();
+                data.SetData(DataFormats.UnicodeText, text);
+                data.SetData(DataFormats.Text, text);
+                Clipboard.SetDataObject(data, true);
+                error = null;
+                return true;
+            }
+            catch (ExternalException ex) when (attempt < 4)
+            {
+                AppLogger.Warn($"Буфер обмена занят, повторная попытка {attempt + 1}.", ex);
+                Thread.Sleep(60);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error("Не удалось записать текст в буфер обмена.", ex);
+                error = "Не удалось записать путь в буфер обмена: " + ex.Message;
+                return false;
+            }
+        }
+
+        error = "Буфер обмена занят другим приложением. Повторите попытку.";
+        return false;
+    }
+
     public static BitmapSource? TryGetClipboardImage()
     {
         try

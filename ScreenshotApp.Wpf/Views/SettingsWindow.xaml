@@ -104,33 +104,6 @@
                              ToolTip="Клавиша: S, F12 и т. п." />
                 </WrapPanel>
 
-                <TextBlock Text="Захват активного окна" Style="{StaticResource MutedText}" Margin="0,0,0,6" />
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
-                    <RadioButton x:Name="WindowPrintScreenRadio"
-                                 GroupName="WindowHotkeyMode"
-                                 Content="Print Screen"
-                                 Margin="0,0,18,0"
-                                 Checked="OnHotkeyModeChanged" />
-                    <RadioButton x:Name="WindowCustomRadio"
-                                 GroupName="WindowHotkeyMode"
-                                 Content="Своя комбинация"
-                                 Checked="OnHotkeyModeChanged" />
-                </StackPanel>
-                <WrapPanel x:Name="WindowCustomPanel" Margin="18,0,0,10">
-                    <CheckBox x:Name="WindowCtrlCheck" Content="Ctrl" Margin="0,0,10,0" VerticalAlignment="Center" />
-                    <CheckBox x:Name="WindowShiftCheck" Content="Shift" Margin="0,0,10,0" VerticalAlignment="Center" />
-                    <CheckBox x:Name="WindowAltCheck" Content="Alt" Margin="0,0,10,0" VerticalAlignment="Center" />
-                    <CheckBox x:Name="WindowWinCheck" Content="Win" Margin="0,0,10,0" VerticalAlignment="Center" />
-                    <TextBlock Text="+"
-                               Foreground="{StaticResource MutedTextBrush}"
-                               Margin="2,0,8,0"
-                               VerticalAlignment="Center" />
-                    <TextBox x:Name="WindowKeyBox"
-                             Width="56"
-                             MaxLength="12"
-                             VerticalContentAlignment="Center"
-                             ToolTip="Клавиша: A, F12 и т. п." />
-                </WrapPanel>
                 <TextBlock Style="{StaticResource MutedText}"
                            FontSize="11"
                            Margin="0,0,0,16"
@@ -139,16 +112,13 @@
 
                 <Rectangle Height="1" Fill="{StaticResource BorderBrush}" Margin="0,0,0,16" />
 
-                <TextBlock Text="История и поведение" Style="{StaticResource HeaderText}" Margin="0,0,0,10" />
+                <TextBlock Text="История" Style="{StaticResource HeaderText}" Margin="0,0,0,10" />
 
                 <TextBlock Text="Сколько снимков хранить в истории" Style="{StaticResource MutedText}" Margin="0,0,0,4" />
                 <DockPanel Margin="0,0,0,12">
                     <TextBlock x:Name="HistoryLimitText" DockPanel.Dock="Right" Text="100" Width="90" TextAlignment="Right" VerticalAlignment="Center" />
                     <Slider x:Name="HistoryLimitSlider" Minimum="10" Maximum="500" Value="100" TickFrequency="10" IsSnapToTickEnabled="True" ValueChanged="OnHistoryLimitChanged" />
                 </DockPanel>
-
-                <CheckBox x:Name="CopyCheck" Content="Копировать снимок в буфер обмена после захвата" />
-                <CheckBox x:Name="EditorCheck" Content="Открывать редактор после захвата" Margin="0,4,0,0" />
 
                 <Border Background="#15233B"
                         BorderBrush="#2B4A78"

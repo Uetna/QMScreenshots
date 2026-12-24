@@ -5,12 +5,9 @@ namespace ScreenshotApp.Wpf.Overlays;
 /// </summary>
 public enum CaptureAction
 {
-    /// <summary>Обычный захват: редактор, автосохранение и автокопирование по настройкам.</summary>
-    Capture,
+    /// <summary>Сохранить снимок в буфер обмена (действие по умолчанию).</summary>
+    SaveToClipboard,
 
-    /// <summary>Сохранить в выбранный пользователем файл без редактора.</summary>
+    /// <summary>Сохранить в выбранный пользователем файл; путь копируется в буфер обмена.</summary>
     SaveAs,
-
-    /// <summary>Только скопировать в буфер обмена.</summary>
-    CopyOnly,
 }

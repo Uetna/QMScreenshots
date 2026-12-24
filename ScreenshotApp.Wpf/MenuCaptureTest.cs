@@ -54,9 +54,8 @@ internal static class MenuCaptureTest
 
             var point = marker.PointToScreen(new Point(65, 30));
             var bounds = new PixelRect((int)point.X - 15, (int)point.Y - 15, 30, 30);
-            var target = new WindowInfo(new IntPtr(1), "menu", "test", bounds, 0, true, false);
             var timer = Stopwatch.StartNew();
-            var selection = selector.SelectWindowRegionAsync(target);
+            var selection = selector.SelectRegionAsync();
             RegionSelectionOverlay? overlay = null;
             while (!selection.IsCompleted && timer.Elapsed < TimeSpan.FromSeconds(15))
             {
@@ -83,6 +82,7 @@ internal static class MenuCaptureTest
             var pixel = new byte[4];
             preview.CopyPixels(new Int32Rect(bounds.X - overlay.Monitor.Bounds.X,
                 bounds.Y - overlay.Monitor.Bounds.Y, 1, 1), pixel, 4, 0);
+            overlay.ApplyTestSelection(bounds);
             overlay.ConfirmForTest();
             var result = await selection.WaitAsync(TimeSpan.FromSeconds(2));
             var crop = result?.Frame?.Crop(result.Region);

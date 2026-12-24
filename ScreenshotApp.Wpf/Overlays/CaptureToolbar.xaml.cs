@@ -219,7 +219,7 @@ public partial class CaptureToolbar : UserControl
     {
         if (_captureEnabled)
         {
-            CaptureRequested?.Invoke(this, CaptureAction.Capture);
+            CaptureRequested?.Invoke(this, CaptureAction.SaveToClipboard);
         }
     }
 
@@ -231,9 +231,8 @@ public partial class CaptureToolbar : UserControl
         }
 
         FlyoutItems.Children.Clear();
-        AddFlyoutItem("Захват", "Ctrl+Enter", () => CaptureRequested?.Invoke(this, CaptureAction.Capture));
+        AddFlyoutItem("Сохранить в буфер", "Ctrl+Enter", () => CaptureRequested?.Invoke(this, CaptureAction.SaveToClipboard));
         AddFlyoutItem("Сохранить в…", "Ctrl+S", () => CaptureRequested?.Invoke(this, CaptureAction.SaveAs));
-        AddFlyoutItem("Только копировать", "Ctrl+C", () => CaptureRequested?.Invoke(this, CaptureAction.CopyOnly));
         ShowFlyout(CaptureMenuButton);
     }
 

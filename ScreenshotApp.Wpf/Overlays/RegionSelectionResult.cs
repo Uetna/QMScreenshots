@@ -9,7 +9,7 @@ namespace ScreenshotApp.Wpf.Overlays;
 public sealed record RegionSelectionResult(
     MonitorInfo Monitor,
     PixelRect Region,
-    CaptureAction Action = CaptureAction.Capture,
+    CaptureAction Action = CaptureAction.SaveToClipboard,
     IReadOnlyList<PixelPoint>? FreeformPolygon = null,
     CapturedImage? MarkupOverlay = null,
     IReadOnlyList<PixelRect>? BlurRegions = null,

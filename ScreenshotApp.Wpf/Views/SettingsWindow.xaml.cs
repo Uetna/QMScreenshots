@@ -49,23 +49,10 @@ public partial class SettingsWindow : Window
             RegionWinCheck,
             RegionKeyBox);
 
-        ApplyHotkeyToUi(
-            settings.HotkeyWindow,
-            "Ctrl+Shift+A",
-            WindowPrintScreenRadio,
-            WindowCustomRadio,
-            WindowCtrlCheck,
-            WindowShiftCheck,
-            WindowAltCheck,
-            WindowWinCheck,
-            WindowKeyBox);
-
         QualitySlider.Value = settings.JpegQuality;
         QualityText.Text = settings.JpegQuality.ToString();
         HistoryLimitSlider.Value = settings.HistoryLimit;
         HistoryLimitText.Text = settings.HistoryLimit.ToString();
-        CopyCheck.IsChecked = settings.CopyToClipboardAfterCapture;
-        EditorCheck.IsChecked = settings.OpenEditorAfterCapture;
 
         FormatBox.SelectedIndex = settings.Format == ScreenshotFormat.Jpeg ? 1 : 0;
         UpdateQualityAvailability();
@@ -110,13 +97,12 @@ public partial class SettingsWindow : Window
 
     private void UpdateHotkeyPanels()
     {
-        if (RegionCustomPanel is null || WindowCustomPanel is null)
+        if (RegionCustomPanel is null)
         {
             return;
         }
 
         RegionCustomPanel.IsEnabled = RegionCustomRadio.IsChecked == true;
-        WindowCustomPanel.IsEnabled = WindowCustomRadio.IsChecked == true;
     }
 
     private void OnFormatChanged(object sender, SelectionChangedEventArgs e)
@@ -264,25 +250,6 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        if (!TryBuildHotkey(
-                WindowPrintScreenRadio.IsChecked == true,
-                WindowCtrlCheck.IsChecked == true,
-                WindowShiftCheck.IsChecked == true,
-                WindowAltCheck.IsChecked == true,
-                WindowWinCheck.IsChecked == true,
-                WindowKeyBox.Text,
-                "захвата окна",
-                out var windowHotkey))
-        {
-            return;
-        }
-
-        if (regionHotkey == windowHotkey)
-        {
-            ShowError("Комбинации захвата области и окна должны различаться.");
-            return;
-        }
-
         var current = _settingsService.Current;
         var settings = new AppSettings
         {
@@ -291,10 +258,7 @@ public partial class SettingsWindow : Window
             JpegQuality = (int)Math.Round(QualitySlider.Value),
             FileNameTemplate = template,
             HotkeyRegion = regionHotkey.ToString(),
-            HotkeyWindow = windowHotkey.ToString(),
             HistoryLimit = (int)Math.Round(HistoryLimitSlider.Value),
-            CopyToClipboardAfterCapture = CopyCheck.IsChecked == true,
-            OpenEditorAfterCapture = EditorCheck.IsChecked == true,
             MarkupTool = current.MarkupTool,
             MarkupColor = current.MarkupColor,
             MarkupThickness = current.MarkupThickness,

@@ -13,11 +13,9 @@ public sealed class TrayIconService : IDisposable
 {
     private readonly TaskbarIcon _taskbarIcon;
     private MenuItem? _regionItem;
-    private MenuItem? _windowItem;
 
     public TrayIconService(
         Action captureRegion,
-        Action captureWindow,
         Action<int> captureDelayed,
         Action? openHistory,
         Action? openSettings,
@@ -29,7 +27,7 @@ public sealed class TrayIconService : IDisposable
             ToolTipText = "QM Screenshots — Ctrl+Shift+S",
             NoLeftClickDelay = true,
             IconSource = LoadIconSource(),
-            ContextMenu = BuildMenu(captureRegion, captureWindow, captureDelayed, openHistory, openSettings, openFolder, exit),
+            ContextMenu = BuildMenu(captureRegion, captureDelayed, openHistory, openSettings, openFolder, exit),
         };
 
         _taskbarIcon.TrayLeftMouseUp += (_, _) => captureRegion();
@@ -51,16 +49,11 @@ public sealed class TrayIconService : IDisposable
         }
     }
 
-    public void UpdateHotkeys(string regionText, string windowText)
+    public void UpdateHotkeys(string regionText)
     {
         if (_regionItem is not null)
         {
             _regionItem.InputGestureText = regionText;
-        }
-
-        if (_windowItem is not null)
-        {
-            _windowItem.InputGestureText = windowText;
         }
 
         _taskbarIcon.ToolTipText = $"QM Screenshots — {regionText}";
@@ -68,7 +61,6 @@ public sealed class TrayIconService : IDisposable
 
     private ContextMenu BuildMenu(
         Action captureRegion,
-        Action captureWindow,
         Action<int> captureDelayed,
         Action? openHistory,
         Action? openSettings,
@@ -86,9 +78,7 @@ public sealed class TrayIconService : IDisposable
         }
 
         _regionItem = CreateItem("Захват области", "Ctrl+Shift+S", () => AfterMenuClosed(captureRegion));
-        _windowItem = CreateItem("Захват активного окна", "Ctrl+Shift+A", () => AfterMenuClosed(captureWindow));
         menu.Items.Add(_regionItem);
-        menu.Items.Add(_windowItem);
         var delayed = new MenuItem { Header = "Захват области с задержкой" };
         delayed.Items.Add(CreateItem("Через 3 секунды", null, () => captureDelayed(3)));
         delayed.Items.Add(CreateItem("Через 5 секунд", null, () => captureDelayed(5)));

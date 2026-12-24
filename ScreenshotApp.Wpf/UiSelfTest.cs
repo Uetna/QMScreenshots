@@ -8,7 +8,6 @@ using ScreenshotApp.Core.Imaging;
 using ScreenshotApp.Core.Logging;
 using ScreenshotApp.Core.Settings;
 using ScreenshotApp.Core.Storage;
-using ScreenshotApp.Wpf.Editor;
 using ScreenshotApp.Wpf.Overlays;
 using ScreenshotApp.Wpf.Services;
 using ScreenshotApp.Wpf.Views;
@@ -36,8 +35,6 @@ internal static class UiSelfTest
         settings.Save(new AppSettings
         {
             SaveFolder = Path.Combine(directory, "Screenshots"),
-            CopyToClipboardAfterCapture = false,
-            OpenEditorAfterCapture = true,
         });
 
         var history = new ScreenshotHistoryRepository(Path.Combine(directory, "history.json"), 100);
@@ -121,7 +118,7 @@ internal static class UiSelfTest
                     $"Размер разметки {markup.Width}x{markup.Height} не совпал с выделением {selection.Width}x{selection.Height}.");
             }
 
-            var built = overlay.BuildResultForTest(CaptureAction.Capture)
+            var built = overlay.BuildResultForTest(CaptureAction.SaveToClipboard)
                 ?? throw new InvalidOperationException("Оверлей не собрал результат с разметкой.");
 
             if (built.BlurRegions is null || built.BlurRegions.Count == 0)
@@ -194,7 +191,7 @@ internal static class UiSelfTest
                 false));
             overlay.ApplyTestStroke(QuickMarkupTool.Pen);
 
-            var windowResult = overlay.BuildResultForTest(CaptureAction.Capture)
+            var windowResult = overlay.BuildResultForTest(CaptureAction.SaveToClipboard)
                 ?? throw new InvalidOperationException("Окно не превратилось в результат захвата области.");
 
             if (Math.Abs(windowResult.Region.X - windowFrame.X) > 2
@@ -423,7 +420,7 @@ internal static class UiSelfTest
             overlay.UpdateLayout();
             RenderContent(overlay, Path.Combine(directory, "overlay-freeform.png"));
 
-            var result = overlay.BuildResultForTest(CaptureAction.Capture)
+            var result = overlay.BuildResultForTest(CaptureAction.SaveToClipboard)
                 ?? throw new InvalidOperationException("Оверлей не собрал результат произвольной формы.");
 
             if (result.FreeformPolygon is null)
@@ -510,43 +507,6 @@ internal static class UiSelfTest
 
         try
         {
-            var editor = new EditorWindow(image, "self-test", coordinator, _ => { }, copyOnOpen: false);
-            ShowOffscreen(editor);
-            editor.UpdateLayout();
-
-            var rendered = editor.RenderForSelfTest();
-            var editorPath = Path.Combine(directory, "editor.png");
-            exporter.Save(rendered, editorPath, ScreenshotFormat.Png, 100);
-
-            var plainPath = Path.Combine(directory, "editor-plain.png");
-            exporter.Save(image, plainPath, ScreenshotFormat.Png, 100);
-
-            var annotatedSize = new FileInfo(editorPath).Length;
-            var plainSize = new FileInfo(plainPath).Length;
-
-            editor.Close();
-
-            if (rendered.Width != image.Width || rendered.Height != image.Height)
-            {
-                throw new InvalidOperationException($"Размер экспорта {rendered.Width}x{rendered.Height} не совпадает с исходным {image.Width}x{image.Height}.");
-            }
-
-            if (annotatedSize <= plainSize)
-            {
-                throw new InvalidOperationException("Аннотации не попали в экспорт: файл с аннотациями не больше исходного.");
-            }
-
-            report.Add($"editor: OK {rendered.Width}x{rendered.Height}, png {annotatedSize} B (plain {plainSize} B)");
-        }
-        catch (Exception ex)
-        {
-            failures++;
-            report.Add("editor: FAIL " + ex);
-            AppLogger.Error("Self-test редактора.", ex);
-        }
-
-        try
-        {
             var settingsWindow = new SettingsWindow(settings, exporter);
             ShowOffscreen(settingsWindow);
             RenderWindowContent(settingsWindow, Path.Combine(directory, "settings.png"));
@@ -593,21 +553,6 @@ internal static class UiSelfTest
             AppLogger.Error("Self-test истории.", ex);
         }
 
-        try
-        {
-            var pin = new PinWindow(image, coordinator, _ => { });
-            ShowOffscreen(pin);
-            RenderWindowContent(pin, Path.Combine(directory, "pin.png"));
-            pin.Close();
-            report.Add("pin: OK");
-        }
-        catch (Exception ex)
-        {
-            failures++;
-            report.Add("pin: FAIL " + ex);
-            AppLogger.Error("Self-test закреплённого окна.", ex);
-        }
-
         if (testClipboard)
         {
             try
@@ -623,7 +568,18 @@ internal static class UiSelfTest
                     throw new InvalidOperationException("Изображение не найдено в буфере обмена после копирования.");
                 }
 
-                report.Add("clipboard: OK");
+                var path = Path.Combine(directory, "clipboard-path.png");
+                if (!clipboard.TryCopyText(path, out var textError))
+                {
+                    throw new InvalidOperationException("Копирование пути в буфер не удалось: " + textError);
+                }
+
+                if (!string.Equals(Clipboard.GetText(), path, StringComparison.Ordinal))
+                {
+                    throw new InvalidOperationException("Путь не найден в буфере обмена после копирования.");
+                }
+
+                report.Add("clipboard: OK (image + path)");
             }
             catch (Exception ex)
             {

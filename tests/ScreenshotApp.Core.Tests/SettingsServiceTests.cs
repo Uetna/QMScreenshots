@@ -20,10 +20,7 @@ public sealed class SettingsServiceTests
             JpegQuality = 77,
             FileNameTemplate = "shot_{yyyyMMdd}",
             HotkeyRegion = "Ctrl+Alt+1",
-            HotkeyWindow = "Ctrl+Alt+2",
             HistoryLimit = 42,
-            CopyToClipboardAfterCapture = false,
-            OpenEditorAfterCapture = false,
             MarkupTool = "Arrow",
             MarkupColor = "#FF06B6D4",
             MarkupThickness = 9,
@@ -36,10 +33,7 @@ public sealed class SettingsServiceTests
         Assert.Equal(77, reloaded.JpegQuality);
         Assert.Equal("shot_{yyyyMMdd}", reloaded.FileNameTemplate);
         Assert.Equal("Ctrl+Alt+1", reloaded.HotkeyRegion);
-        Assert.Equal("Ctrl+Alt+2", reloaded.HotkeyWindow);
         Assert.Equal(42, reloaded.HistoryLimit);
-        Assert.False(reloaded.CopyToClipboardAfterCapture);
-        Assert.False(reloaded.OpenEditorAfterCapture);
         Assert.Equal("Arrow", reloaded.MarkupTool);
         Assert.Equal("#FF06B6D4", reloaded.MarkupColor);
         Assert.Equal(9, reloaded.MarkupThickness);
@@ -55,7 +49,6 @@ public sealed class SettingsServiceTests
             HistoryLimit = 1,
             FileNameTemplate = string.Empty,
             HotkeyRegion = string.Empty,
-            HotkeyWindow = string.Empty,
             MarkupTool = string.Empty,
             MarkupColor = "not-a-color",
             MarkupThickness = 99,
@@ -66,7 +59,6 @@ public sealed class SettingsServiceTests
         Assert.Equal(10, settings.HistoryLimit);
         Assert.False(string.IsNullOrWhiteSpace(settings.FileNameTemplate));
         Assert.Equal("Ctrl+Shift+S", settings.HotkeyRegion);
-        Assert.Equal("Ctrl+Shift+A", settings.HotkeyWindow);
         Assert.Equal("Rectangle", settings.MarkupTool);
         Assert.Equal("#FFEF4444", settings.MarkupColor);
         Assert.Equal(24, settings.MarkupThickness);

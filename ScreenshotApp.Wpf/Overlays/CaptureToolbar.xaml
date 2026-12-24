@@ -265,11 +265,11 @@
                                 Width="Auto"
                                 Padding="8,0"
                                 Click="OnCaptureClick"
-                                ToolTip="Захват (Ctrl+Enter)">
+                                ToolTip="Сохранить в буфер (Ctrl+Enter)">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
                                 <Path Style="{StaticResource OverlayIconPath}" Data="{StaticResource IconCapture}" />
                                 <TextBlock x:Name="CaptureLabel"
-                                           Text="Захват"
+                                           Text="Сохранить"
                                            Margin="6,0,0,0"
                                            Foreground="White"
                                            FontWeight="SemiBold"
@@ -281,7 +281,7 @@
                                 Style="{StaticResource OverlayIconButton}"
                                 Width="26"
                                 Click="OnCaptureMenuClick"
-                                ToolTip="Действия захвата">
+                                ToolTip="Действия сохранения">
                             <Path Style="{StaticResource OverlayIconPath}"
                                   Width="9"
                                   Height="6"

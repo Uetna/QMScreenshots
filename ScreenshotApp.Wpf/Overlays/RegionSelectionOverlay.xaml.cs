@@ -59,7 +59,6 @@ public partial class RegionSelectionOverlay : Window
     private TextBox? _textBox;
     private bool _textCommitting;
     private bool _editingExistingText;
-    private PixelRect _initialSelection = PixelRect.Empty;
     private bool _toolbarUserPosition;
     private Point _toolbarDragOrigin;
     private Point _toolbarOrigin;
@@ -154,20 +153,11 @@ public partial class RegionSelectionOverlay : Window
         {
             ShowHint(_mode switch
             {
-                SelectionMode.FullScreen => "Весь экран · Enter — захват",
-                _ when !_selectionRect.IsEmpty => "Enter — захват · Esc — отмена",
+                SelectionMode.FullScreen => "Весь экран · Enter — сохранить в буфер",
+                _ when !_selectionRect.IsEmpty => "Enter — сохранить в буфер · Esc — отмена",
                 _ => "Выделите фрагмент · Esc — отмена",
             });
         }
-    }
-
-    /// <summary>
-    /// Задаёт готовую рамку захвата (например, контур активного окна) до показа оверлея.
-    /// Координаты — физические пиксели виртуального рабочего стола.
-    /// </summary>
-    public void SetInitialSelection(PixelRect physicalRect)
-    {
-        _initialSelection = physicalRect;
     }
 
     private void UpdateToolbarVisibility()
@@ -266,13 +256,6 @@ public partial class RegionSelectionOverlay : Window
 
             _selectionRect = Rect.Empty;
             _windowUnderCursor = null;
-
-            if (!_initialSelection.IsEmpty)
-            {
-                _mode = SelectionMode.Rectangle;
-                _selectionRect = ToLocalRect(_initialSelection);
-                _initialSelection = PixelRect.Empty;
-            }
 
             Toolbar.SetMode(_mode);
             Toolbar.SetMarkupEnabled(true);
@@ -673,7 +656,7 @@ public partial class RegionSelectionOverlay : Window
 
                 if (!_dragged)
                 {
-                    Finish(CaptureAction.Capture);
+                    Finish(CaptureAction.SaveToClipboard);
                 }
 
                 e.Handled = true;
@@ -722,7 +705,7 @@ public partial class RegionSelectionOverlay : Window
 
         if (e.Key == Key.Enter)
         {
-            Finish(CaptureAction.Capture);
+            Finish(CaptureAction.SaveToClipboard);
             e.Handled = true;
             return;
         }
@@ -736,7 +719,7 @@ public partial class RegionSelectionOverlay : Window
 
         if (control && e.Key == Key.C)
         {
-            Finish(CaptureAction.CopyOnly);
+            Finish(CaptureAction.SaveToClipboard);
             e.Handled = true;
             return;
         }
@@ -1043,7 +1026,7 @@ public partial class RegionSelectionOverlay : Window
         UpdateLayout();
     }
 
-    internal void ConfirmForTest() => Finish(CaptureAction.Capture);
+    internal void ConfirmForTest() => Finish(CaptureAction.SaveToClipboard);
 
     internal RegionSelectionResult? BuildResultForTest(CaptureAction action) =>
         TryBuildResult(action, out var result) ? result : null;
@@ -1053,7 +1036,7 @@ public partial class RegionSelectionOverlay : Window
         if (visible)
         {
             ShowHint(_mode == SelectionMode.FullScreen
-                ? "Весь экран · Enter — захват"
+                ? "Весь экран · Enter — сохранить в буфер"
                 : "Выделите фрагмент · Esc — отмена");
             return;
         }
@@ -1112,7 +1095,7 @@ public partial class RegionSelectionOverlay : Window
         _active = true;
         SuppressToolbar(false);
         UpdateChrome();
-        ShowHint("Окно выбрано · Enter — захват");
+        ShowHint("Окно выбрано · Enter — сохранить в буфер");
         return true;
     }
 

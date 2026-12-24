@@ -10,7 +10,6 @@ using ScreenshotApp.Core.Logging;
 using ScreenshotApp.Core.Naming;
 using ScreenshotApp.Core.Settings;
 using ScreenshotApp.Core.Storage;
-using ScreenshotApp.Wpf.Editor;
 using ScreenshotApp.Wpf.Overlays;
 using ScreenshotApp.Wpf.Services;
 using ScreenshotApp.Wpf.Views;
@@ -20,7 +19,6 @@ namespace ScreenshotApp.Wpf;
 public partial class App : Application
 {
     private const int HotkeyRegionId = 1;
-    private const int HotkeyWindowId = 2;
 
     private Mutex? _instanceMutex;
     private SettingsService? _settingsService;
@@ -117,15 +115,12 @@ public partial class App : Application
         _regionSelection = new RegionSelectionService(_settingsService, captureManager);
         Dispatcher.InvokeAsync(_regionSelection.PrepareFirstOverlay, DispatcherPriority.ApplicationIdle);
         _coordinator.RegionSelector = _regionSelection.SelectRegionAsync;
-        _coordinator.WindowRegionSelector = _regionSelection.SelectWindowRegionAsync;
-        _coordinator.EditorPresenter = ShowEditorAsync;
         _coordinator.SaveAsPresenter = ShowSaveAsDialog;
         _coordinator.ErrorReported += (_, message) => ShowError(message);
 
         _tray = new TrayIconService(
             captureRegion: () => _ = _coordinator.CaptureRegionAsync(),
             captureDelayed: seconds => _ = _coordinator.CaptureRegionAsync(seconds),
-            captureWindow: () => _ = _coordinator.CaptureActiveWindowAsync(),
             openHistory: ShowHistoryWindow,
             openSettings: ShowSettingsWindow,
             openFolder: () => ShellService.OpenFolder(_settingsService.Current.SaveFolder),
@@ -136,7 +131,7 @@ public partial class App : Application
         RegisterHotkeys();
 
         _settingsService.Changed += (_, _) => ApplySettings();
-        _tray.UpdateHotkeys(settings.HotkeyRegion, settings.HotkeyWindow);
+        _tray.UpdateHotkeys(settings.HotkeyRegion);
 
         if (_startupWarning is not null)
         {
@@ -207,7 +202,7 @@ public partial class App : Application
             }
         }
 
-        _tray?.UpdateHotkeys(settings.HotkeyRegion, settings.HotkeyWindow);
+        _tray?.UpdateHotkeys(settings.HotkeyRegion);
         RegisterHotkeys();
     }
 
@@ -220,7 +215,6 @@ public partial class App : Application
 
         var settings = _settingsService.Current;
         RegisterHotkey(HotkeyRegionId, settings.HotkeyRegion, "захват области");
-        RegisterHotkey(HotkeyWindowId, settings.HotkeyWindow, "захват активного окна");
     }
 
     private void RegisterHotkey(int id, string text, string description)
@@ -244,14 +238,9 @@ public partial class App : Application
             return;
         }
 
-        switch (id)
+        if (id == HotkeyRegionId)
         {
-            case HotkeyRegionId:
-                _ = _coordinator.CaptureRegionAsync();
-                break;
-            case HotkeyWindowId:
-                _ = _coordinator.CaptureActiveWindowAsync();
-                break;
+            _ = _coordinator.CaptureRegionAsync();
         }
     }
 
@@ -278,7 +267,6 @@ public partial class App : Application
         // Пока настройки открыты, глобальные клавиши не должны запускать захват:
         // иначе их невозможно спокойно переназначить.
         _hotkeys?.Unregister(HotkeyRegionId);
-        _hotkeys?.Unregister(HotkeyWindowId);
 
         _settingsWindow.Show();
         _settingsWindow.Activate();
@@ -301,25 +289,6 @@ public partial class App : Application
         _historyWindow.Closed += (_, _) => _historyWindow = null;
         _historyWindow.Show();
         _historyWindow.Activate();
-    }
-
-    private Task ShowEditorAsync(CapturedImage image, string title)
-    {
-        if (_coordinator is null || _settingsService is null)
-        {
-            return Task.CompletedTask;
-        }
-
-        var editor = new EditorWindow(
-            image,
-            title,
-            _coordinator,
-            ShowNotification,
-            _settingsService.Current.CopyToClipboardAfterCapture);
-
-        editor.Show();
-        editor.Activate();
-        return Task.CompletedTask;
     }
 
     /// <summary>

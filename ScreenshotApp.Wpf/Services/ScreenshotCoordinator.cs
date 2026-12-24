@@ -12,7 +12,7 @@ using ScreenshotApp.Wpf.Overlays;
 namespace ScreenshotApp.Wpf.Services;
 
 /// <summary>
-/// Связывает захват, редактор, сохранение, буфер обмена и историю.
+/// Связывает захват, сохранение, буфер обмена и историю.
 /// </summary>
 public sealed class ScreenshotCoordinator
 {
@@ -42,15 +42,6 @@ public sealed class ScreenshotCoordinator
 
     /// <summary>Интерактивный выбор области; задаётся слоем UI.</summary>
     public Func<Task<RegionSelectionResult?>>? RegionSelector { get; set; }
-
-    /// <summary>
-    /// Оверлей с готовой рамкой активного окна; задаётся слоем UI.
-    /// Возвращает <c>null</c>, если пользователь отменил выбор.
-    /// </summary>
-    public Func<WindowInfo, Task<RegionSelectionResult?>>? WindowRegionSelector { get; set; }
-
-    /// <summary>Показ редактора; задаётся слоем UI.</summary>
-    public Func<CapturedImage, string, Task>? EditorPresenter { get; set; }
 
     /// <summary>Диалог «Сохранить в…»; возвращает путь или null при отмене.</summary>
     public Func<CapturedImage, string?>? SaveAsPresenter { get; set; }
@@ -99,7 +90,7 @@ public sealed class ScreenshotCoordinator
                 image = await CaptureSelectionAsync(selection);
             }
 
-            var action = selection?.Action ?? CaptureAction.Capture;
+            var action = selection?.Action ?? CaptureAction.SaveToClipboard;
             await ApplyActionAsync(image, action);
 
             AppLogger.Info($"Цикл захвата области завершён за {stopwatch.ElapsedMilliseconds} мс ({action}).");
@@ -115,66 +106,6 @@ public sealed class ScreenshotCoordinator
         catch (Exception ex)
         {
             ReportError("Не удалось выполнить захват экрана: " + ex.Message, ex);
-        }
-        finally
-        {
-            _busy = false;
-        }
-    }
-
-    public async Task CaptureActiveWindowAsync()
-    {
-        if (_busy)
-        {
-            return;
-        }
-
-        _busy = true;
-
-        try
-        {
-            var window = WindowEnumerator.GetForegroundWindowInfo();
-            if (window is null || !window.CanBeCaptured)
-            {
-                ReportError("Активное окно недоступно для захвата. Убедитесь, что окно не свёрнуто, и повторите попытку.", null);
-                return;
-            }
-
-            if (window.ProcessId == (uint)Environment.ProcessId)
-            {
-                ReportError("Активно окно самого QM Screenshots. Переключитесь на нужное окно и повторите захват.", null);
-                return;
-            }
-
-            // Окно не снимается сразу: оверлей получает готовую рамку по его контуру,
-            // и пользователь продолжает обычный захват области с разметкой и действиями.
-            if (WindowRegionSelector is null)
-            {
-                ReportError("Интерактивный выбор окна не настроен.", null);
-                return;
-            }
-
-            var selection = await WindowRegionSelector(window);
-            if (selection is null)
-            {
-                AppLogger.Info("Выбор области для активного окна отменён.");
-                return;
-            }
-
-            var selected = await CaptureSelectionAsync(selection);
-            await ApplyActionAsync(selected, selection.Action, $"Окно: {window.Title}");
-        }
-        catch (CaptureException ex)
-        {
-            ReportError(ex.Message, ex);
-        }
-        catch (OperationCanceledException)
-        {
-            AppLogger.Info("Захват отменён пользователем.");
-        }
-        catch (Exception ex)
-        {
-            ReportError("Не удалось захватить активное окно: " + ex.Message, ex);
         }
         finally
         {
@@ -209,20 +140,16 @@ public sealed class ScreenshotCoordinator
         return image;
     }
 
-    private async Task ApplyActionAsync(CapturedImage image, CaptureAction action, string title = "Снимок области")
+    private async Task ApplyActionAsync(CapturedImage image, CaptureAction action)
     {
         switch (action)
         {
-            case CaptureAction.CopyOnly:
-                await CopyOnlyAsync(image);
-                break;
-
             case CaptureAction.SaveAs:
                 await SaveAsAsync(image);
                 break;
 
             default:
-                await CompleteCaptureAsync(image, title);
+                await SaveToClipboardAsync(image);
                 break;
         }
     }
@@ -291,60 +218,49 @@ public sealed class ScreenshotCoordinator
 
     public void NotifySaved(string path) => _notify($"Снимок сохранён: {Path.GetFileName(path)}");
 
-    private async Task CopyOnlyAsync(CapturedImage image)
+    private async Task SaveToClipboardAsync(CapturedImage image)
     {
         var (copied, error) = await CopyToClipboardAsync(image);
 
         if (copied)
         {
-            _notify("Снимок скопирован в буфер обмена.");
+            _notify("Снимок сохранён в буфер обмена.");
         }
         else
         {
             _notify(string.IsNullOrWhiteSpace(error)
-                ? "Не удалось скопировать снимок в буфер обмена."
-                : "Не удалось скопировать снимок: " + error);
+                ? "Не удалось сохранить снимок в буфер обмена."
+                : "Не удалось сохранить снимок в буфер обмена: " + error);
         }
     }
 
     private async Task SaveAsAsync(CapturedImage image)
     {
+        string? path;
+
         if (SaveAsPresenter is null)
         {
-            NotifySaved(await Task.Run(() => SaveImage(image)));
-            return;
+            path = await Task.Run(() => SaveImage(image));
         }
-
-        var path = SaveAsPresenter(image);
-        if (string.IsNullOrWhiteSpace(path))
+        else
         {
-            AppLogger.Info("Сохранение в выбранный файл отменено.");
-            return;
-        }
-
-        NotifySaved(await Task.Run(() => SaveImage(image, path)));
-    }
-
-    private async Task CompleteCaptureAsync(CapturedImage image, string title)
-    {
-        var settings = _settings.Current;
-
-        if (settings.OpenEditorAfterCapture && EditorPresenter is not null)
-        {
-            await EditorPresenter(image, title);
-            return;
-        }
-
-        var path = await Task.Run(() => SaveImage(image));
-        if (settings.CopyToClipboardAfterCapture)
-        {
-            var (copied, error) = await CopyToClipboardAsync(image);
-            if (!copied && !string.IsNullOrWhiteSpace(error))
+            path = SaveAsPresenter(image);
+            if (string.IsNullOrWhiteSpace(path))
             {
-                AppLogger.Warn($"Автоматическое копирование не удалось: {error}");
+                AppLogger.Info("Сохранение в выбранный файл отменено.");
+                return;
             }
+
+            path = await Task.Run(() => SaveImage(image, path));
         }
 
+        if (_clipboard.TryCopyText(path, out var error))
+        {
+            _notify("Путь к изображению сохранён в буфер обмена.");
+            return;
+        }
+
+        AppLogger.Warn($"Не удалось скопировать путь к изображению в буфер обмена: {error}");
         NotifySaved(path);
     }
 
