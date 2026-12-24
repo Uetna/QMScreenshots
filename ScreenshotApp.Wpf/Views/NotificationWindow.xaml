@@ -1,0 +1,48 @@
+<Window x:Class="ScreenshotApp.Wpf.Views.NotificationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="QM Screenshots"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        ShowActivated="False"
+        ResizeMode="NoResize"
+        SizeToContent="WidthAndHeight"
+        Topmost="True"
+        WindowStartupLocation="Manual"
+        Focusable="False"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+    <Border x:Name="Card"
+            MaxWidth="520"
+            Margin="16"
+            Padding="16,10"
+            Background="{StaticResource SurfaceBrush}"
+            BorderBrush="{StaticResource BorderBrush}"
+            BorderThickness="1"
+            CornerRadius="10"
+            Opacity="0">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="18"
+                              ShadowDepth="4"
+                              Opacity="0.35"
+                              Color="Black" />
+        </Border.Effect>
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="SlideTransform" Y="-24" />
+        </Border.RenderTransform>
+
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Ellipse Width="8"
+                     Height="8"
+                     Margin="0,0,10,0"
+                     VerticalAlignment="Center"
+                     Fill="{StaticResource AccentBrush}" />
+            <TextBlock x:Name="MessageText"
+                       MaxWidth="460"
+                       TextWrapping="Wrap"
+                       VerticalAlignment="Center" />
+        </StackPanel>
+    </Border>
+</Window>

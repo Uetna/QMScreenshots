@@ -29,6 +29,7 @@ public partial class App : Application
     private ScreenshotCoordinator? _coordinator;
     private GlobalHotkeyService? _hotkeys;
     private TrayIconService? _tray;
+    private NotificationService? _notifications;
     private RegionSelectionService? _regionSelection;
     private SettingsWindow? _settingsWindow;
     private HistoryWindow? _historyWindow;
@@ -103,6 +104,7 @@ public partial class App : Application
         }
 
         var captureManager = new CaptureSessionManager(_captureService);
+        _notifications = new NotificationService();
 
         _coordinator = new ScreenshotCoordinator(
             captureManager,
@@ -367,7 +369,11 @@ public partial class App : Application
 
     private void ShowNotification(string message)
     {
-        if (_tray is not null)
+        if (_notifications is not null)
+        {
+            _notifications.Show(message);
+        }
+        else if (_tray is not null)
         {
             _tray.ShowInfo(message);
         }
@@ -421,6 +427,8 @@ public partial class App : Application
         _regionSelection?.Cancel();
         _hotkeys?.Dispose();
         _hotkeys = null;
+        _notifications?.Dispose();
+        _notifications = null;
         _tray?.Dispose();
         _captureService?.Dispose();
 
